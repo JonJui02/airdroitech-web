@@ -119,6 +119,30 @@ green only, never lime. Do not remove a safeguard, and do not put it on other
 pages without asking. Long pages get only `FlowLine.tsx`, a scroll-driven progress
 line in the left gutter at 1024px and up, which has no timed motion.
 
+**Proposed exception (branch `feat/story-mode-home`, 2026-11-26; not yet approved —
+merging that pull request is the approval, and this heading changes to "Approved"
+then):** `src/components/story/` is the story-mode homepage. The visitor walks a
+figure along a chain of seven low-poly 3D islands, one per question a candidate
+asks (who we are, the team, the work, life here, roles, joining), ported from the
+deck "The Airdroitechie Journey". It replaces the dial console on `/` while
+`FLAGS.story` is on; `NEXT_PUBLIC_FLAG_STORY=0` at build time brings the dial back. Plan and
+copy status: `docs/STORY-MODE-PLAN.md`. Safeguards: all seven stops, with their
+links, are in the server HTML, and without JavaScript they all show as a plain
+page; the stage holds an SVG illustration until the canvas has drawn, and keeps it
+where WebGL is unavailable and while a lost context is away; nothing advances on a timer
+unless the visitor presses Play, which stops on any input, when focus enters the
+caption, when the tab is hidden and at the last stop, and is not offered under
+reduced motion; under reduced
+motion the scene is stills (the camera cuts, nothing walks, spins or drifts); the
+wheel and vertical touch are never captured; every stop is reachable by keyboard
+and by a control of 44px or more, and the map lists every page for a visitor who
+does not want the story; three.js loads in its own chunks after first paint, the
+loop slows to 30 frames a second (20 on phones) when nothing is travelling, stops
+when the tab is hidden or the canvas is off screen, is capped at 2x pixel density, and steps down to stills
+on a device that cannot keep up; brand tokens only and no lime in the scene (the
+sun is pale by day, teal-100 at dusk). Do not remove a safeguard, and do not put the scene on other
+pages without asking.
+
 ### 4. Every URL stays byte-identical
 
 Ten legacy URLs, all with a trailing slash, all preserved — including the

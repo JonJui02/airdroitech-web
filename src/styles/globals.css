@@ -1544,3 +1544,645 @@ html.tt-ready .count-text[data-count='play'] .count-live {
     outline-offset: 12px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Story mode: the homepage as a walk along a chain of islands
+   (src/components/story/). Proposed exception to CLAUDE.md rule 3, recorded
+   there.
+
+   Layout is final in the served HTML: nothing here waits on script to take
+   its place, and the canvas and the illustration share one box, so swapping
+   them moves nothing.
+
+   Phone first. Column: top bar, stage, dock (caption, then controls). From
+   1024px the stage fills the screen and the dock sits over its bottom-left.
+   On a short landscape screen the stage and the dock sit side by side.
+--------------------------------------------------------------------------- */
+.story {
+  --story-sky: linear-gradient(#d7ebe1, #eef7f2 55%, #f6fbed);
+  --story-stone: #e9ebec;
+  /* A pale sun by day, a teal-100 moon at dusk. Never lime: lime is for the
+     one action that matters, not decoration (brand-guardian, 2026-11-27). */
+  --story-sun: #ffffff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--chrome-ground);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .story {
+    --story-sky: linear-gradient(#0e1411, #161e1a 55%, #1b2420);
+    --story-stone: #465249;
+    --story-sun: #d7ebe1;
+  }
+}
+
+:root[data-theme='dark'] .story {
+  --story-sky: linear-gradient(#0e1411, #161e1a 55%, #1b2420);
+  --story-stone: #465249;
+  --story-sun: #d7ebe1;
+}
+
+/* ---- top bar ---- */
+.story-bar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 8px 0 20px;
+  border-bottom: 1px solid var(--chrome-line);
+  background: var(--chrome-ground);
+}
+
+.story-trail {
+  display: none;
+}
+
+.story-trail ol {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-trail button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--chrome-meta);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition: color 200ms ease-out, border-color 200ms ease-out;
+}
+
+.story-trail button:hover,
+.story-trail button[data-done] {
+  color: var(--chrome-body);
+}
+
+.story-trail button[aria-current] {
+  border-bottom-color: var(--chrome-state);
+  color: var(--chrome-ink);
+}
+
+.story-trail-dot {
+  width: 8px;
+  height: 8px;
+  /* chrome-meta, not chrome-line-dark: the outline has to clear 3:1 in dark. */
+  border: 1.5px solid var(--chrome-meta);
+}
+
+.story-trail button[data-done] .story-trail-dot,
+.story-trail button[aria-current] .story-trail-dot {
+  border-color: var(--chrome-state);
+  background: var(--chrome-state);
+}
+
+.story-map-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--chrome-body);
+  font-size: 15px;
+  font-weight: 600;
+  transition: color 200ms ease-out;
+}
+
+.story-map-btn:hover {
+  color: var(--chrome-link);
+}
+
+/* ---- main: the stage, then the dock ---- */
+.story-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---- stage ---- */
+.story-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 34%;
+  overflow: hidden;
+  background: var(--story-sky);
+  /* Sideways drags are swipes; vertical ones stay the browser's. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.story-poster,
+.story-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* One of the two is showing at any time; neither is ever both hidden. */
+.story-stage:not([data-live]) .story-canvas,
+.story-stage[data-live] .story-poster {
+  visibility: hidden;
+}
+
+.sp-sun { fill: var(--story-sun); }
+.sp-grass { fill: #4f9934; }
+.sp-here { fill: #2f7f59; }
+.sp-soil { fill: #235e42; }
+.sp-rock { fill: #1a452f; }
+.sp-tree { fill: #235e42; }
+.sp-tree-2 { fill: #2f7f59; }
+.sp-hero { fill: var(--chrome-ink); }
+.sp-bridge {
+  stroke: var(--story-stone);
+  stroke-width: 5;
+}
+
+.story-tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.story-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--chrome-line);
+  background: var(--chrome-ground);
+  color: var(--chrome-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.story-tag.is-shown {
+  visibility: visible;
+}
+
+.story-tag.is-hot {
+  border-color: #2f7f59;
+  background: #2f7f59;
+  color: #ffffff;
+}
+
+/* ---- dock: caption and controls ---- */
+.story-dock {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--chrome-line);
+  background: var(--chrome-ground);
+}
+
+.story-caption {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 18px 20px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.story-caption ol,
+.story-more {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-eyebrow {
+  color: var(--chrome-meta);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.story-title {
+  margin-top: 10px;
+  color: var(--chrome-ink);
+  font-size: clamp(27px, 3.1vw, 40px);
+  line-height: 1.03;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.story-body {
+  max-width: 58ch;
+  margin-top: 12px;
+  color: var(--chrome-body);
+  font-size: 15.5px;
+  line-height: 1.6;
+}
+
+.story-part {
+  padding: 1px 2px;
+  transition: background-color 200ms ease-out, color 200ms ease-out;
+}
+
+.story-part[data-hot] {
+  background: #2f7f59;
+  color: #ffffff;
+}
+
+.story-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.story-more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid var(--btn2-border);
+  color: var(--chrome-link);
+  font-size: 15px;
+  font-weight: 600;
+  transition: border-color 200ms ease-out;
+}
+
+.story-more a:hover {
+  border-color: var(--btn2-border-hover);
+}
+
+.story-go,
+.story-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin-top: 14px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.story-go {
+  padding: 0 20px;
+  background: #2f7f59;
+  color: #ffffff;
+  transition: background-color 200ms ease-out;
+}
+
+/* teal-700 in both themes. Not var(--primary-hover): in dark that is a light
+   teal, and white text on it is 2.9:1 (brand-guardian, 2026-11-27). */
+.story-go:hover {
+  background: #235e42;
+}
+
+.story-page {
+  margin-right: 16px;
+  color: var(--chrome-link);
+  text-decoration: underline;
+  text-decoration-color: var(--chrome-border);
+  text-underline-offset: 5px;
+}
+
+.story-page:hover {
+  text-decoration-color: currentColor;
+}
+
+.story-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--chrome-line);
+}
+
+.story-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  /* chrome-meta: the outline of a control has to clear 3:1 in both themes. */
+  border: 1.5px solid var(--chrome-meta);
+  color: var(--chrome-ink);
+  font-size: 15px;
+  font-weight: 600;
+  transition: border-color 200ms ease-out, background-color 200ms ease-out;
+}
+
+.story-btn:hover:not([aria-disabled='true']) {
+  border-color: var(--btn2-border);
+}
+
+/* Back at the first stop. aria-disabled, so it keeps focus; see StoryShell. */
+.story-btn[aria-disabled='true'] {
+  border-color: var(--chrome-line);
+  color: var(--chrome-line-dark);
+  cursor: default;
+}
+
+/* Phones: Back and Play are icons; their names are in aria-label. */
+.story-btn-label {
+  display: none;
+}
+
+.story-btn-next {
+  padding: 0 18px;
+  border-color: #2f7f59;
+  background: #2f7f59;
+  color: #ffffff;
+}
+
+.story-btn-next:hover {
+  border-color: #235e42;
+  background: #235e42;
+}
+
+.story-readout {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 6px;
+  color: var(--chrome-meta);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.story-meter {
+  display: block;
+  height: 3px;
+  background: var(--chrome-line);
+}
+
+.story-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--chrome-state);
+  transform-origin: left;
+  transition: transform 200ms ease-out;
+}
+
+/* The legal line: in the map on phones, bottom-right on desktop. */
+.story-foot {
+  display: none;
+}
+
+/* ---- the map sheet ---- */
+.story-map {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.story-map[open] {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.story-map::backdrop {
+  background: color-mix(in srgb, #131a17 55%, transparent);
+}
+
+.story-map-sheet {
+  width: min(420px, 100%);
+  height: 100%;
+  padding: 14px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--chrome-line);
+  background: var(--chrome-ground);
+}
+
+.story-map-label {
+  margin-top: 22px;
+  color: var(--chrome-meta);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.story-map-list,
+.story-map-pages {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-map-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border: 1px solid var(--chrome-line);
+  background: var(--chrome-line);
+}
+
+.story-map-list button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 14px;
+  background: var(--chrome-plate);
+  color: var(--chrome-ink);
+  font-size: 15px;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.story-map-list button:hover {
+  background: var(--chrome-hover);
+}
+
+.story-map-list button[aria-current] {
+  box-shadow: inset 3px 0 0 var(--chrome-state);
+  font-weight: 600;
+}
+
+.story-map-num {
+  flex: none;
+  width: 54px;
+  color: var(--chrome-meta);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.story-map-pages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.story-map-pages a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1.5px solid var(--btn2-border);
+  color: var(--chrome-link);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.story-map-pages a:hover {
+  border-color: var(--btn2-border-hover);
+}
+
+/* ---- short landscape screens: stage and dock side by side ---- */
+@media (max-height: 479px) and (min-width: 560px) {
+  .story-bar {
+    min-height: 48px;
+  }
+
+  .story-main {
+    flex-direction: row;
+  }
+
+  .story-stage {
+    min-height: 0;
+  }
+
+  .story-dock {
+    flex: 0 0 46%;
+    min-width: 280px;
+    border-top: 0;
+    border-left: 1px solid var(--chrome-line);
+  }
+
+  .story-caption {
+    flex: 1 1 auto;
+  }
+}
+
+/* ---- too small for one screen: 400% zoom, or a very short narrow window.
+   The page stops being a fixed screen and scrolls like any other, so nothing
+   is clipped out of reach (WCAG 1.4.10). ---- */
+@media (max-height: 419px) and (max-width: 559px) {
+  .story {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .story-main,
+  .story-dock {
+    flex: none;
+  }
+
+  .story-stage {
+    flex: none;
+    height: 160px;
+    min-height: 0;
+  }
+
+  .story-caption {
+    overflow: visible;
+  }
+}
+
+/* ---- desktop: the stage fills the screen, the dock sits over it ---- */
+@media (min-width: 1024px) and (min-height: 480px) {
+  .story-bar {
+    min-height: 64px;
+    padding: 0 20px 0 32px;
+  }
+
+  .story-trail {
+    display: block;
+  }
+
+  .story-stage {
+    min-height: 0;
+  }
+
+  .story-tag {
+    padding: 7px 11px;
+    font-size: 13.5px;
+  }
+
+  .story-dock {
+    position: absolute;
+    bottom: 32px;
+    left: 32px;
+    width: min(500px, 40vw);
+    max-height: calc(100% - 64px - 64px);
+    border: 1px solid var(--chrome-line);
+  }
+
+  .story-caption {
+    padding: 24px 26px 20px;
+  }
+
+  .story-body {
+    font-size: 16px;
+  }
+
+  .story-controls {
+    padding: 8px;
+  }
+
+  .story-btn-label {
+    display: inline;
+  }
+
+  .story-foot {
+    position: absolute;
+    right: 32px;
+    bottom: 20px;
+    z-index: 2;
+    display: block;
+    padding: 0 10px;
+    background: var(--chrome-ground);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-part,
+  .story-meter > span,
+  .story-trail button,
+  .story-btn,
+  .story-go {
+    transition: none;
+  }
+}

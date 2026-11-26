@@ -38,7 +38,15 @@ function anniversaryEnabled(): boolean {
   return true;
 }
 
+/**
+ * STORY is the story-mode homepage (src/components/story/): the visitor walks
+ * a chain of 3D islands. On by default on the branch that introduces it.
+ *
+ * Kill switch: set NEXT_PUBLIC_FLAG_STORY=0 and redeploy to get the dial
+ * console (RoomShell) back. No code change, and nothing else depends on it.
+ */
 export const FLAGS = {
   proofNumbers: process.env.NEXT_PUBLIC_FLAG_PROOF_NUMBERS === '1',
   anniversary: anniversaryEnabled(),
+  story: process.env.NEXT_PUBLIC_FLAG_STORY !== '0',
 } as const;

@@ -1,11 +1,16 @@
 import type { Metadata } from 'next';
-import { RoomShell } from '@/components/rooms/RoomShell';
+import { HomeShell } from '@/components/story/HomeShell';
 import { AnniversaryDialog } from '@/components/anniversary/AnniversaryDialog';
 import { FLAGS } from '@/lib/flags';
 import { getRoles } from '@/lib/roles';
 
 /**
- * Route: /  — the "rooms on a dial" console.
+ * Route: /  — story mode, or the "rooms on a dial" console behind it.
+ *
+ * FLAGS.story picks the shell, through HomeShell so only the one in use is
+ * sent to the browser. Story mode (src/components/story/) walks the visitor
+ * along a chain of 3D islands; NEXT_PUBLIC_FLAG_STORY=0 at build time restores
+ * the dial console, which is otherwise untouched. See docs/STORY-MODE-PLAN.md.
  *
  * A thin server component: it reads the roles at build time and hands them to
  * the client shell. Metadata and canonical are unchanged from the previous
@@ -30,7 +35,8 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <>
-      <RoomShell roles={getRoles()} />
+      {/* The story has no roles list, so it is not sent any. */}
+      <HomeShell story={FLAGS.story} roles={FLAGS.story ? [] : getRoles()} />
       {FLAGS.anniversary && <AnniversaryDialog />}
     </>
   );
