@@ -452,3 +452,61 @@ link through the labels, each stop coming into place; the plain page at 320 by
 staying on screen; a walk in started from the keyboard moving focus and
 announcing; 375 by 560 and 375 by 667 staying pinned. Not checked: a real
 phone, a screen reader, Lighthouse.
+
+## 15. Objects you can press, a locked page, and every phone (2026-12-02)
+
+Asked for after the interactive demo.
+
+**Hover only, one bubble.** Before, a hover previewed a bubble and a click
+pinned one, so two could show at once and overlap. Now one bubble shows at a
+time: for whatever the pointer is over, or the keyboard has focus on, or a
+finger has tapped. Moving off closes it. A mouse click pins nothing.
+
+**The objects are the controls.** The scene tests the pointer against each
+object's outline, so the monument, building, pavilion or door itself can be
+pointed at and pressed, not only its label. Pressing one that leads somewhere
+walks the figure in. A door swings open on its hinge first. On a phone there is
+no hover, so the first tap on an object shows its sentence and the second
+walks in; a door, which has nothing to read first, opens on the first tap.
+The labels stay: they are the real links and buttons that the keyboard and a
+screen reader use.
+
+**Back walks out.** The page remembers, for the session, which object was
+walked into. Coming Back starts on that island with the camera at the door,
+and the figure steps out as the camera pulls back and the door closes.
+Arriving on the homepage any other way starts as normal.
+
+**The page is locked.** On a phone the page could be dragged up and down, and
+at some sizes it fell back to a long scrolling page. Now, once ready, the
+story is a fixed full-screen box that scrolls inside itself. The document
+cannot scroll, bounce or pull to refresh, and the browser's bars stay put, so
+a swipe only ever walks the figure. It is still native scrolling on an
+ordinary box: nothing listens for the wheel or a touch. Because the document
+no longer scrolls, the keyboard's scroll keys (Space, Page Up and Down, Home,
+End, the arrows) are passed to the box.
+
+**Every phone.** One screen is measured from the box itself, not from a
+viewport unit. The heading shrinks in three steps by screen height. A phone on
+its side gets the heading as a column down the left with the island beside it.
+Checked pinned and locked, with no sideways overflow, at 320 by 460, 360 by
+640, 375 by 667, 375 by 812, 390 by 844, 430 by 932, 768 by 1024, and on its
+side at 568 by 320, 667 by 375 and 844 by 390. Only a window too small to hold
+a stop at all (400% zoom) still gets the plain long page.
+
+**The three product models are a design, not built.** A separate preview
+shows a laptop running PolyPlan, the AirTouch console and the Beam unit, with
+a choice between real product screens and brand colours only. It waits for
+approval; the island still has the drafting table, the house and the puck.
+
+The accessibility agent reviewed this version. Applied: the page no longer
+takes focus on load (the skip link stays first); Escape from a link inside a
+bubble returns focus to its label; a tap on a label goes at once, and the
+two-tap rule applies only to the object in the scene; the fit check covers the
+landscape column; a walk in that leads nowhere gives focus back; the hover
+grace is longer; an off-screen label shows itself when focused; the footer
+stays in the page on a phone; hints no longer say "hover" or "click"; after a
+walk out, focus goes to the stop's heading and a status line says where the
+visitor is. Not done: following a screen reader's reading cursor between stops.
+
+Not checked: a real phone (the address bar, momentum and the notch), a screen
+reader, Lighthouse.

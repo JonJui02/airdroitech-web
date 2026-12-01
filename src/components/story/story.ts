@@ -93,8 +93,9 @@ export const STORY: readonly StoryStop[] = [
     title: 'Programming Intelligence',
     accent: 'Intelligence',
     // First sentence: HERO_DECK, the homepage's signed-off deck line.
-    lede: 'We’re AirdroiTech, in Shah Alam: software and product development for smart home technologies, business solutions and artificial intelligence. Follow the journey to see who we are, what we work on and where you could fit.',
-    hint: 'Scroll to walk. Tap the labels you meet on the way.',
+    // One sentence, so the island keeps its room on the smallest phones.
+    lede: 'We’re AirdroiTech, in Shah Alam: software and product development for smart home technologies, business solutions and artificial intelligence.',
+    hint: 'Scroll to walk. Point at or tap what you meet on the way.',
     spots: [],
     status: 'live',
   },
@@ -104,7 +105,7 @@ export const STORY: readonly StoryStop[] = [
     eyebrow: 'Stop 1 · Who we are',
     title: 'What our name means to us',
     accent: 'to us',
-    hint: 'Tap each part of the name.',
+    hint: 'Point at or tap each part of the name.',
     // Always framed as what the name means to the people who work here, never
     // as the founders' intent (content proposal, honesty rule).
     spots: [
@@ -120,7 +121,7 @@ export const STORY: readonly StoryStop[] = [
     eyebrow: 'Stop 2 · The team',
     title: 'Who would you work with?',
     accent: 'work with?',
-    hint: 'Tap a building to see what that team does.',
+    hint: 'Point at a building to see what that team does. Press it to go in.',
     // Engineering and Shared Services: careers-copy.ts. AirMate: named on the
     // About page; "supports customers" is the anniversary dialog's claim. The
     // three-team grouping itself is the content proposal's, hence needs-signoff.
@@ -157,7 +158,7 @@ export const STORY: readonly StoryStop[] = [
     // panes/copy.ts records an earlier CEO direction against any "our team"
     // framing, so the title and this line need a ruling: needs-signoff.
     lede: 'Three Polyaire Group products our teams work on.',
-    hint: 'Tap a pavilion to see the project.',
+    hint: 'Point at a project to see what it is. Press it to open it.',
     // Descriptors and pages: PRODUCTS in src/lib/site.ts.
     spots: [
       {
@@ -191,7 +192,7 @@ export const STORY: readonly StoryStop[] = [
     // phrase, kept exactly, with no gloss. The deck's "first week" and AI lines
     // are held back.
     lede: 'Interns get real-life work experience in their roles.',
-    hint: 'Tap the pillars, or the screen.',
+    hint: 'Point at the pillars or the screen. Press to go in.',
     spots: [
       {
         id: 'values',
@@ -216,7 +217,7 @@ export const STORY: readonly StoryStop[] = [
     accent: 'for you?',
     // The open-positions page's own description, nothing added.
     lede: 'Roles across Engineering and Shared Services, with how to apply.',
-    hint: 'Pick a door to walk in.',
+    hint: 'Press a door to walk in.',
     spots: [
       {
         id: 'engineering',
@@ -242,7 +243,7 @@ export const STORY: readonly StoryStop[] = [
     // The open-positions page's own instruction, including the "still
     // available" clause: the site does not promise that a role is open.
     lede: `To apply, or to check a role is still available, email your CV to ${EMAIL} with the role in the subject line.`,
-    hint: 'Walk through the gate to apply.',
+    hint: 'Press the gate to walk through and apply.',
     spots: [
       {
         id: 'gate',

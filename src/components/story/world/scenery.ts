@@ -67,6 +67,23 @@ export interface SpotAnchor {
   anchor: Object3D;
   front: Vector3;
   into: Vector3;
+  /**
+   * The object's own outline, in the island's space: its centre on the
+   * ground, half its width, and its height. A pointer inside it is on the
+   * object, so it can be hovered and pressed like its label.
+   */
+  hit: { x: number; z: number; w: number; h: number };
+  /** A door leaf on a hinge, if the object has one: it swings open to let the figure in. */
+  door?: Group;
+}
+
+interface SpotOptions {
+  /** Where the figure ends its walk in. Default: just past the object's centre. */
+  into?: Vector3;
+  /** Half the object's width, and its height, where the defaults do not fit. */
+  w?: number;
+  h?: number;
+  door?: Group;
 }
 
 export interface Pulse {
@@ -113,11 +130,48 @@ export function buildScenery(scene: Scene): Scenery {
    * the object and walks 0.3 past its centre; `into` overrides the second,
    * for a gate to be walked right through.
    */
-  const spot = (stop: number, id: string, parent: Object3D, x: number, y: number, z: number, into?: Vector3) => {
+  const spot = (
+    stop: number,
+    id: string,
+    parent: Object3D,
+    x: number,
+    y: number,
+    z: number,
+    options: SpotOptions = {},
+  ) => {
     const anchor = new Object3D();
     anchor.position.set(x, y, z);
     parent.add(anchor);
-    anchors.push({ stop, id, anchor, front: V(x, 0, z + 1.2), into: into ?? V(x, 0, z - 0.3) });
+    anchors.push({
+      stop,
+      id,
+      anchor,
+      front: V(x, 0, z + 1.2),
+      into: options.into ?? V(x, 0, z - 0.3),
+      // The label floats a little above the object, so the object ends below it.
+      hit: { x, z, w: options.w ?? 1.4, h: options.h ?? Math.max(1, y - 0.5) },
+      door: options.door,
+    });
+  };
+
+  /**
+   * A door leaf hung on its left edge, so turning the group swings it inward.
+   * Behind it goes a dark panel: an open door shows a doorway, not the wall.
+   */
+  const hinged = (
+    parent: Object3D,
+    x: number,
+    z: number,
+    width: number,
+    height: number,
+    colour: string,
+  ) => {
+    piece(new BoxGeometry(width, height, 0.03), INK.dark, x, height / 2, z - 0.04, parent, false);
+    const leaf = moving(parent, x - width / 2, 0, z);
+    piece(new BoxGeometry(width, height, 0.07), colour, width / 2, height / 2, 0, leaf);
+    piece(new SphereGeometry(0.07, 6, 6), INK.leaf, width * 0.82, height * 0.48, 0.07, leaf, false);
+    bake(leaf, baked);
+    return leaf;
   };
 
   /** A group whose pieces are merged on their own, because it moves. */
@@ -355,8 +409,9 @@ export function buildScenery(scene: Scene): Scenery {
     for (let i = 0; i < 3; i++) {
       piece(new BoxGeometry(0.85, 0.06, 2.1), INK.dark, -5.3 + i * 0.9, 2.05, -2, g).rotation.z = 0.45;
     }
-    piece(new BoxGeometry(0.7, 1.1, 0.05), INK.teal, -4.4, 0.55, -0.88, g);
-    spot(2, 'engineering', g, -4.4, 3.2, -2);
+    const workshopDoor = hinged(g, -4.4, -0.86, 0.7, 1.1, INK.teal);
+    // In through the workshop's door: the wall hides the figure once inside.
+    spot(2, 'engineering', g, -4.4, 3.2, -2, { into: V(-4.4, 0, -1.6), w: 1.6, door: workshopDoor });
 
     // AirMate: a pavilion with a speech bubble.
     piece(new CylinderGeometry(1.3, 1.3, 1.8, 14), INK.white, 0, 0.9, -2.2, g);
@@ -364,7 +419,7 @@ export function buildScenery(scene: Scene): Scenery {
     piece(new BoxGeometry(1.2, 0.75, 0.3), INK.leaf, 0, 0, 0, bubble);
     piece(new ConeGeometry(0.16, 0.35, 4), INK.leaf, -0.3, -0.5, 0, bubble).rotation.z = Math.PI;
     bake(bubble, baked);
-    spot(2, 'airmate', g, 0, 5.0, -2.2);
+    spot(2, 'airmate', g, 0, 5.0, -2.2, { into: V(0, 0, -1.7), h: 3.4 });
 
     // Shared Services: a stepped tower with a tree on top.
     piece(new BoxGeometry(1.9, 1.3, 1.9), INK.white, 4.4, 0.65, -2, g);
@@ -376,7 +431,7 @@ export function buildScenery(scene: Scene): Scenery {
     roof.position.y = 3.6;
     g.add(roof);
     tree(4.4, -2, 0.45, roof);
-    spot(2, 'shared', g, 4.4, 5.3, -2);
+    spot(2, 'shared', g, 4.4, 5.3, -2, { into: V(4.4, 0, -1.6), w: 1.2, h: 4.2 });
   }
 
   /* ---------------- 3 · Our work: three pavilions ---------------- */
@@ -400,12 +455,12 @@ export function buildScenery(scene: Scene): Scenery {
     grid.position.y = 0.04;
     table.add(grid);
     piece(new CylinderGeometry(0.06, 0.06, 0.6, 5), INK.grey, -4.2, 0.55, -1.4, g);
-    spot(3, 'polyplan', g, -4.2, 2.2, -1.4);
+    spot(3, 'polyplan', g, -4.2, 2.2, -1.4, { w: 1.1 });
 
     // AirTouch: a house.
     piece(new BoxGeometry(1.1, 0.8, 0.9), INK.white, 0, 0.8, -2.4, g);
     piece(new ConeGeometry(0.9, 0.6, 4), INK.teal, 0, 1.5, -2.4, g).rotation.y = Math.PI / 4;
-    spot(3, 'airtouch', g, 0, 2.5, -2.4);
+    spot(3, 'airtouch', g, 0, 2.5, -2.4, { w: 1.1 });
 
     // AirTouch Beam: a puck sending rings up to a wall unit.
     piece(new CylinderGeometry(0.28, 0.28, 0.14, 14), INK.white, 4.2, 0.47, -1.4, g);
@@ -418,7 +473,7 @@ export function buildScenery(scene: Scene): Scenery {
       g.add(mesh);
       rings.push({ mesh, material, t: r / 3 });
     }
-    spot(3, 'beam', g, 4.2, 3.2, -2.0);
+    spot(3, 'beam', g, 4.2, 3.2, -2.0, { w: 1.1 });
   }
 
   /* ---------------- 4 · Life here: values and the Switch ---------------- */
@@ -429,7 +484,7 @@ export function buildScenery(scene: Scene): Scenery {
       piece(new BoxGeometry(1.0, 0.18, 1.0), INK.teal, x, 2.3 + i * 0.5, -2.2, g);
     });
     // One label for the three values, over the middle pillar.
-    spot(4, 'values', g, -3.4, 3.7, -2.2);
+    spot(4, 'values', g, -3.4, 3.7, -2.2, { w: 2.4 });
     piece(new BoxGeometry(2.4, 1.4, 0.16), INK.dark, 3.4, 1.7, -2.6, g);
     piece(new CylinderGeometry(0.08, 0.08, 1.0, 6), INK.grey, 3.4, 0.5, -2.65, g);
     for (let i = 0; i < 4; i++) {
@@ -445,7 +500,7 @@ export function buildScenery(scene: Scene): Scenery {
       p.armL.rotation.x = -0.9;
       p.armR.rotation.x = -0.9;
     }
-    spot(4, 'switch', g, 3.4, 3.0, -2.6);
+    spot(4, 'switch', g, 3.4, 3.0, -2.6, { w: 1.5 });
   }
 
   /* ---------------- 5 · Roles: a door for each team with roles ---------------- */
@@ -455,10 +510,10 @@ export function buildScenery(scene: Scene): Scenery {
       piece(new BoxGeometry(0.25, 2.6, 0.3), INK.white, x - 0.9, 1.3, -1.8, g);
       piece(new BoxGeometry(0.25, 2.6, 0.3), INK.white, x + 0.9, 1.3, -1.8, g);
       piece(new BoxGeometry(2.05, 0.3, 0.3), INK.white, x, 2.75, -1.8, g);
-      piece(new BoxGeometry(1.55, 2.45, 0.08), i === 0 ? INK.teal : INK.tealDeep, x, 1.25, -1.85, g);
-      piece(new SphereGeometry(0.07, 6, 6), INK.leaf, x + 0.5, 1.2, -1.78, g, false);
-      // The figure walks up to the door and on through it.
-      spot(5, i === 0 ? 'engineering' : 'shared', g, x, 3.5, -1.8, V(x, 0, -2.4));
+      const door = hinged(g, x, -1.82, 1.55, 2.5, i === 0 ? INK.teal : INK.tealDeep);
+      // The figure walks up to the door, it swings open, and the figure goes
+      // on through into the doorway.
+      spot(5, i === 0 ? 'engineering' : 'shared', g, x, 3.5, -1.8, { into: V(x, 0, -2.5), w: 1.15, h: 2.9, door });
     });
   }
 
@@ -474,8 +529,8 @@ export function buildScenery(scene: Scene): Scenery {
     piece(new BoxGeometry(1.2, 0.05, 0.12), INK.teal, 3.6, 1.75, -1.15, g);
     piece(new CylinderGeometry(0.06, 0.06, 1.2, 6), INK.grey, 3.6, 0.6, -1.25, g);
     // Through the gate and out the far side.
-    spot(6, 'gate', g, 0, 3.5, -0.4, V(0, 0, -3.2));
-    spot(6, 'sign', g, 3.6, 2.6, -1.2);
+    spot(6, 'gate', g, 0, 3.5, -0.4, { into: V(0, 0, -3.2), w: 2.5, h: 2.6 });
+    spot(6, 'sign', g, 3.6, 2.6, -1.2, { w: 0.8, h: 2.1 });
   }
 
   // Everything still unbaked is static: merge it into the world's two meshes.

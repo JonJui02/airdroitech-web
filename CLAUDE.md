@@ -119,39 +119,43 @@ green only, never lime. Do not remove a safeguard, and do not put it on other
 pages without asking. Long pages get only `FlowLine.tsx`, a scroll-driven progress
 line in the left gutter at 1024px and up, which has no timed motion.
 
-**Proposed exception (branch `feat/story-mode-home`, 2026-11-26, revised 2026-12-01;
+**Proposed exception (branch `feat/story-mode-home`, 2026-11-26, revised 2026-12-02;
 not yet approved — merging that pull request is the approval, and this heading
 changes to "Approved" then):** `src/components/story/` is the story-mode homepage.
 The visitor walks a figure along a chain of seven low-poly 3D islands, one per
 question a candidate asks (who we are, the team, the work, life here, roles,
-joining), ported from the deck "The Airdroitechie Journey". Scrolling the page
-moves the figure, at a walking pace, breaking into a run if the page is scrolled
-well ahead. There is no caption card: each stop's heading floats over the sky,
-and the rest of its copy is on labels pinned to 3D objects, each opening a bubble
-on hover, focus or tap (user request, 2026-12-01: "pure on the 3D design").
-Doors and the summit gate are links: the figure walks in, the camera follows, the
-screen fades, and the page opens. It replaces the dial console on `/` while
-`FLAGS.story` is on; `NEXT_PUBLIC_FLAG_STORY=0` at build time brings the dial back.
-Plan and copy status: `docs/STORY-MODE-PLAN.md`. Safeguards: every heading,
-sentence and link is in the server HTML, and until the page has hydrated, without
-JavaScript, and in a window too small to pin a stop (400% zoom) it is laid out as
-a plain long page with everything visible; once ready, stops other than the one on
-show are clipped from view but stay in the page for screen readers, and focus
-landing in one brings it into place; a bubble's sentence is its label's
-accessible description; the scroll is the browser's own — nothing listens for
-the wheel or a touch, prevents one, or snaps the page; nothing plays on a timer,
-so motion happens only while the visitor scrolls or after they choose a door; the
-stage holds an SVG illustration until the canvas has drawn, and keeps it where
-WebGL is unavailable and while a lost context is away, with the labels in a stack
-that still opens every bubble; under reduced motion the scene is stills, links to
-stops jump, and a door opens its page at once with no walk and no fade; every door
-is a real link, and the map lists every page; three.js loads in its own chunks
-after first paint, the loop slows to 30 frames a second (20 on phones) when
-nothing is travelling, stops when the tab is hidden or the canvas is off screen,
-is capped at 2x pixel density, and steps down to stills on a device that cannot
-keep up; brand tokens only and no lime in the scene (the sun is pale by day,
-teal-100 at dusk). Do not remove a safeguard, do not add autoplay or scroll
-snapping, and do not put the scene on other pages without asking.
+joining), ported from the deck "The Airdroitechie Journey". Scrolling moves the
+figure, at a walking pace, breaking into a run if it is scrolled well ahead. There
+is no caption card: each stop's heading floats over the sky, and the 3D objects
+themselves are the interface (user request, 2026-12-01: "pure on the 3D design").
+Pointing at an object, or its label, shows its sentence in a bubble, one at a time;
+pressing one that leads somewhere walks the figure in (a door swings open), the
+camera follows, the screen fades and the page opens; coming Back walks the figure
+out again. The page itself is locked (user request, 2026-12-02): once ready,
+`.story` is a fixed full-screen box that scrolls inside itself, so on a phone a
+swipe walks the figure and nothing else slides. It replaces the dial console on
+`/` while `FLAGS.story` is on; `NEXT_PUBLIC_FLAG_STORY=0` at build time brings the
+dial back. Plan and copy status: `docs/STORY-MODE-PLAN.md`. Safeguards: every
+heading, sentence and link is in the server HTML, and until the page has hydrated,
+without JavaScript, and in a window too small to pin a stop it is a plain long
+page with everything visible; once ready, stops other than the one on show are
+clipped from view but stay in the page for screen readers, a shut bubble is
+clipped and not hidden, and focus landing in another stop brings it into place;
+every object that leads somewhere has a real link on its label; the scroll is the
+browser's own, on an ordinary overflow box — nothing listens for the wheel or a
+touch, prevents one, or snaps (the keys that would scroll the locked document are
+passed to the box); nothing plays on a timer, so motion happens only while the
+visitor scrolls, chooses an object, or comes Back from one; the stage holds an SVG
+illustration until the canvas has drawn, and keeps it where WebGL is unavailable
+and while a lost context is away, with the labels in a stack that still works;
+under reduced motion the scene is stills, links to stops jump, and a door opens
+its page at once with no walk in, no fade and no walk out; three.js loads in its
+own chunks after first paint, the loop slows to 30 frames a second (20 on phones)
+when nothing is travelling, stops when the tab is hidden or the canvas is off
+screen, is capped at 2x pixel density, and steps down to stills on a device that
+cannot keep up; brand tokens only and no lime in the scene. Do not remove a
+safeguard, do not add autoplay or scroll snapping, and do not put the scene on
+other pages without asking.
 
 ### 4. Every URL stays byte-identical
 

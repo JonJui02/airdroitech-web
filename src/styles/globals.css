@@ -1559,9 +1559,13 @@ html.tt-ready .count-text[data-count='play'] .count-live {
    - Not ready (the served HTML, no JavaScript, a window too small to pin a
      stop): a plain long page over the pinned illustration. Every heading,
      sentence and link is in flow and visible.
-   - Ready: one screen, pinned, with seven screens of scroll behind it. The
-     stop on show is the scene's nearest; the others are clipped from view
-     but stay in the page, for screen readers and for Tab.
+   - Ready: .story is a fixed, full-screen box that scrolls inside itself,
+     seven screens of scroll, with the scene and the stops pinned in it. The
+     page itself cannot move: on a phone a swipe walks the figure and nothing
+     slides, bounces or pulls to refresh. It is still the browser's own
+     scrolling, on an ordinary overflow box. The stop on show is the scene's
+     nearest; the others are clipped from view but stay in the page, for
+     screen readers and for Tab.
 
    The first screen is laid out the same in both, so nothing on it shifts
    when the page becomes ready. Labels sit in a stack at the foot of the
@@ -1710,6 +1714,8 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 .story-main {
   position: relative;
 }
+
+
 
 /* Focus rests on the page itself during a walk in; the status line says
    what is opening. It is not a control, so it draws no ring. */
@@ -1887,16 +1893,17 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 }
 
 .story-chip:hover,
-.story-chip[aria-expanded='true'] {
+.story-spot[data-open] .story-chip {
   border-color: #2f7f59;
 }
 
-.story-chip[aria-expanded='true'] {
+/* The label whose bubble is showing. */
+.story[data-ready] .story-spot[data-open] .story-chip:not(.story-chip-go) {
   background: #2f7f59;
   color: #ffffff;
 }
 
-.story-chip[aria-expanded='true'] .story-chip-dot {
+.story[data-ready] .story-spot[data-open] .story-chip-dot {
   background: #ffffff;
 }
 
@@ -2047,6 +2054,48 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 }
 
 /* ==== ready: one screen, pinned, with the walk's scroll behind it ==== */
+
+/* The page is locked: the document cannot scroll, bounce or pull to refresh.
+   Only this box scrolls, and everything in it is pinned. */
+html:has(.story[data-ready]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.story[data-ready] {
+  position: fixed;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  /* One screen is this box's own height, measured by StoryShell, so it is
+     right whatever a phone's bars are doing. dvh until that has run. */
+  --story-screen: calc(var(--story-vh, 100dvh) - var(--story-pin));
+}
+
+/* The legal line has nowhere to scroll to in a locked page. On a desktop it
+   is a quiet corner of the screen. On a phone it is out of sight (the map has
+   the privacy link) but still in the page, as its footer, and shows itself
+   when the keyboard reaches it. */
+.story[data-ready] .story-foot {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  padding: 0 10px;
+  border: 0;
+  clip-path: inset(50%);
+}
+
+.story[data-ready] .story-foot:focus-within {
+  clip-path: none;
+}
+
+/* The skip link lands the page where it already is, not a bar's height on. */
+.story[data-ready] .story-main {
+  scroll-margin-top: var(--story-pin);
+}
+
 .story[data-ready] .story-scenes {
   position: sticky;
   top: var(--story-pin);
@@ -2107,10 +2156,14 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 }
 
 /* Out of the camera's view: clipped, not hidden, so it can still take focus
-   (which brings its stop into place). */
+   (which brings its stop into place), and shown again while it has it. */
 .story[data-ready] .story-spot[data-off] {
   clip-path: inset(50%);
   pointer-events: none;
+}
+
+.story[data-ready] .story-spot[data-off]:focus-within {
+  clip-path: none;
 }
 
 /* A bubble is shut by clipping it, not hiding it: its sentence stays in the
@@ -2161,28 +2214,15 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   display: none;
 }
 
-/* Open: tapped, or Enter or Space on the label. A door's tooltip also shows
-   while the door has keyboard focus. On a pointer that hovers, a hover
-   previews it; Escape puts a preview away ([data-dismissed]). */
-.story[data-ready] .story-spot[data-open] .story-bubble,
-.story[data-ready] .story-spot:not([data-dismissed]):has(.story-chip-go:focus-visible) .story-bubble {
+/* Open: StoryShell marks the one label whose bubble is on show, whether by
+   hover, by keyboard focus or by a tap. Only ever one at a time. */
+.story[data-ready] .story-spot[data-open] .story-bubble {
   clip-path: none;
   pointer-events: auto;
 }
 
 .story[data-ready] .story-spot[data-open] .story-bubble-links {
   visibility: visible;
-}
-
-@media (hover: hover) {
-  .story[data-ready] .story-spot:not([data-dismissed]):hover .story-bubble {
-    clip-path: none;
-    pointer-events: auto;
-  }
-
-  .story[data-ready] .story-spot:not([data-dismissed]):hover .story-bubble-links {
-    visibility: visible;
-  }
 }
 
 /* During a walk in every bubble stays shut, whatever is under the pointer.
@@ -2192,7 +2232,6 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 }
 
 /* An open label sits over its neighbours, and a focused one over that. */
-.story[data-ready] .story-spot:hover,
 .story[data-ready] .story-spot[data-open] {
   z-index: 3;
 }
@@ -2312,14 +2351,79 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   border-color: var(--btn2-border-hover);
 }
 
-/* ---- short landscape screens: a smaller heading, so the island has room ---- */
+/* ---- phones of every height: the heading gives way so the island keeps
+   its room. Three steps, by how tall the screen is. ---- */
+@media (max-height: 699px) {
+  .story-hud {
+    padding-top: 12px;
+    padding-bottom: 22px;
+  }
+
+  .story-title {
+    margin-top: 6px;
+    font-size: clamp(23px, 6.6vw, 30px);
+  }
+
+  .story-lede {
+    margin-top: 8px;
+    font-size: 14.5px;
+    line-height: 1.5;
+  }
+
+  .story-cue {
+    padding-bottom: 16px;
+  }
+}
+
+@media (max-height: 559px) {
+  .story-hud {
+    padding-top: 8px;
+    padding-bottom: 16px;
+  }
+
+  .story-title {
+    font-size: clamp(21px, 6vw, 26px);
+  }
+
+  .story-lede {
+    margin-top: 6px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  /* The hint goes first: the labels on the island say the same by being there. */
+  .story-hint {
+    display: none;
+  }
+
+  .story-go {
+    min-height: 44px;
+  }
+
+  .story-cue {
+    padding-bottom: 10px;
+  }
+}
+
+/* ---- a phone on its side: too short for a heading across the top, so the
+   heading is a column down the left and the island has the rest ---- */
 @media (max-height: 479px) and (min-width: 560px) {
   .story {
     --story-bar: 48px;
   }
 
   .story-hud {
-    padding-top: 10px;
+    flex: 1;
+    width: 42%;
+    max-width: 380px;
+    padding: 12px 28px 12px 20px;
+    text-align: left;
+    background: linear-gradient(
+      to right,
+      color-mix(in srgb, var(--chrome-ground) 92%, transparent) 0%,
+      color-mix(in srgb, var(--chrome-ground) 86%, transparent) 70%,
+      transparent 100%
+    );
   }
 
   .story-title {
@@ -2327,11 +2431,26 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   }
 
   .story-lede {
+    margin-left: 0;
     font-size: 14px;
   }
 
+  /* No room for the hint beside the island: the labels on it say the same. */
+  .story-hint {
+    display: none;
+  }
+
   .story-cue {
-    padding-bottom: 12px;
+    position: absolute;
+    bottom: 12px;
+    left: 20px;
+    padding: 0;
+    text-align: left;
+  }
+
+  /* The start's column leaves the foot of itself to its button. */
+  .story-scene:first-child .story-hud {
+    padding-bottom: 68px;
   }
 }
 
@@ -2380,6 +2499,11 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   .story-pages,
   .story-foot {
     padding: 16px 32px;
+  }
+
+  .story[data-ready] .story-foot {
+    right: 24px;
+    clip-path: none;
   }
 
   .story:not([data-ready]) .story-scene + .story-scene {

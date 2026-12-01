@@ -19,6 +19,7 @@ import {
   Texture,
   Vector3,
   WebGLRenderer,
+  type Group,
   type Material,
 } from 'three';
 import { INK, pickAt } from './build';
@@ -34,8 +35,8 @@ import { SITES, STANDS, buildScenery, islandRadius, type SpotAnchor } from './sc
  *   the labels this module pins over objects are the page's own controls,
  *   which it only moves.
  * - Stills: under reduced motion, or on a device that cannot keep up, nothing
- *   walks, flies, spins or drifts. One frame is drawn per change, and a walk
- *   in through a door is skipped.
+ *   walks, flies, spins or drifts. One frame is drawn per change, and the
+ *   walk in through a door, and back out of it, is skipped.
  * - Nothing moves the story on its own. The figure goes where `setProgress`
  *   puts it, which the page takes from its own scroll position, or into an
  *   object the visitor has chosen. The wheel and the touch are the browser's:
@@ -94,12 +95,22 @@ export interface World {
   setSpots(spots: readonly SpotElement[]): void;
   /** The object under the visitor's pointer or focus gets a ring; null clears it. */
   setHot(stop: number, id: string | null): void;
+  /** The object under this point (canvas CSS pixels) on the island in play, or null. */
+  pickSpot(x: number, y: number): { stop: number; id: string } | null;
   /**
-   * The figure walks to the object and into it, and the camera follows. The
-   * promise settles when it is far enough in for the page to change. Under
-   * stills it settles at once.
+   * The figure walks to the object and into it, its door swinging open if it
+   * has one, and the camera follows. The promise settles when it is far
+   * enough in for the page to change. Under stills it settles at once.
    */
   enter(stop: number, id: string): Promise<void>;
+  /**
+   * The walk in, reversed, for a visitor coming back: the figure steps out of
+   * the object and the camera pulls back to the island. Settles when the
+   * island is as it was. Under stills it settles at once.
+   */
+  leave(stop: number, id: string): Promise<void>;
+  /** Puts the island back as it was, if a walk in led nowhere. */
+  restore(): void;
   setDark(dark: boolean): void;
   setReduce(reduce: boolean): void;
   /** Canvas box, in CSS pixels. */
@@ -147,6 +158,8 @@ const CADENCE_RUN = 20;
 /** The walk in through a door: units a second, and the pause before the page changes. */
 const ENTER_SPEED = 4.2;
 const ENTER_STEP_IN = 0.55;
+/** How far a door swings, in radians. */
+const DOOR_OPEN = 1.7;
 
 const LEAVES = 70;
 const LEAF_LIFE_S = 4;
@@ -177,18 +190,30 @@ interface PlacedSpot extends SpotElement {
   below: boolean | null;
 }
 
-interface Entering {
-  from: Vector3;
-  front: Vector3;
-  into: Vector3;
-  /** Seconds for each leg of the walk. */
+interface Shot {
+  pos: Vector3;
+  look: Vector3;
+}
+
+/** A walk into an object, or back out of it. */
+interface Script {
+  /** Out of the object and back onto the island: the walk in, reversed. */
+  out: boolean;
+  stop: number;
+  /** The figure's path, in two legs: a to b, then b to c. */
+  a: Vector3;
+  b: Vector3;
+  c: Vector3;
+  /** Seconds for each leg. */
   d1: number;
   d2: number;
   t0: number;
-  camFromPos: Vector3;
-  camFromLook: Vector3;
-  camToPos: Vector3;
-  camToLook: Vector3;
+  camFrom: Shot;
+  camTo: Shot;
+  /** How far the picture is slid at the island's own framing. */
+  ox: number;
+  oy: number;
+  door: Group | undefined;
   settle: (() => void) | null;
 }
 
@@ -329,7 +354,7 @@ export function createWorld(options: WorldOptions): World {
   let spots: PlacedSpot[] = [];
   /** The spot with a ring under it. */
   let hot: { stop: number; id: string } | null = null;
-  let entering: Entering | null = null;
+  let script: Script | null = null;
   let clock = 0;
   let yaw = 0;
   let reduce = options.reduce;
@@ -433,8 +458,8 @@ export function createWorld(options: WorldOptions): World {
     const prev = at;
     const { hero } = set;
 
-    if (entering) {
-      stepEnter(dt);
+    if (script) {
+      stepScript(dt);
     } else {
       // Follow the page's scroll: speed up to a walk, or a run if the page is
       // well ahead, and ease to a stop on arrival. In a still, stand on the
@@ -498,7 +523,7 @@ export function createWorld(options: WorldOptions): World {
 
     // Nearest island, and standing on it.
     const near = Math.round(at);
-    const settled = !entering && Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
+    const settled = !script && Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
     if (near !== cur) {
       cur = near;
       spotsStale = true;
@@ -573,25 +598,41 @@ export function createWorld(options: WorldOptions): World {
       if (leafLife >= LEAF_LIFE_S) leaves.visible = false;
     }
 
-    if (spotsStale || shifting || entering) placeSpots();
+    if (spotsStale || shifting || script) placeSpots();
   }
 
-  /** The walk in: to the front of the object, then on into it. */
-  function stepEnter(dt: number) {
-    const en = entering;
-    if (!en) return;
-    const t = clock - en.t0;
+  /** The camera close behind the figure at an object's threshold, looking in. */
+  function closeShot(stop: number, anchor: SpotAnchor, front: Vector3, into: Vector3): Shot {
+    const look = anchor.anchor.getWorldPosition(new Vector3());
+    look.y = pickAt(SITES, stop).y + 1.4;
+    const back = front.clone().sub(into).setY(0).normalize();
+    return { pos: front.clone().addScaledVector(back, 6).add(V(0, 2.6, 0)), look };
+  }
+
+  /**
+   * A walk in or out. In: across to the front of the object as its door
+   * swings open, then on into it. Out: the same, backwards, the door closing
+   * behind the figure as the camera pulls back to the island.
+   */
+  function stepScript(dt: number) {
+    const sc = script;
+    if (!sc) return;
+    const t = clock - sc.t0;
+    const total = sc.d1 + sc.d2;
     const { hero } = set;
     const p = tmp3;
     let moving = true;
-    if (t < en.d1) {
-      p.copy(en.from).lerp(en.front, ease(t / en.d1));
-      tmp.copy(en.front).sub(en.from);
-    } else if (t < en.d1 + en.d2) {
-      p.copy(en.front).lerp(en.into, (t - en.d1) / en.d2);
-      tmp.copy(en.into).sub(en.front);
+    if (t < sc.d1) {
+      // The first leg is eased on the way in, the second on the way out.
+      const f = t / sc.d1;
+      p.copy(sc.a).lerp(sc.b, sc.out ? f : ease(f));
+      tmp.copy(sc.b).sub(sc.a);
+    } else if (t < total) {
+      const f = (t - sc.d1) / sc.d2;
+      p.copy(sc.b).lerp(sc.c, sc.out ? ease(f) : f);
+      tmp.copy(sc.c).sub(sc.b);
     } else {
-      p.copy(en.into);
+      p.copy(sc.c);
       tmp.set(0, 0, 0);
       moving = false;
     }
@@ -600,23 +641,58 @@ export function createWorld(options: WorldOptions): World {
     gait += ((moving ? 1 : 0) - gait) * Math.min(1, dt * 8);
     const bob = pose(moving ? WALK : 0, dt);
     hero.root.position.set(p.x, p.y + bob, p.z);
-    face(yaw, dt);
-    // Through the door: the figure is gone once it is past the threshold.
-    hero.root.visible = t < en.d1 + en.d2 * 0.8;
+    face(moving || !sc.out ? yaw : 0, dt);
+    // Going in, the figure is gone once it is inside; coming out, it appears
+    // as it crosses the threshold.
+    hero.root.visible = sc.out ? t > sc.d1 * 0.15 : t < total;
 
-    const c = ease(clamp01(t / (en.d1 + en.d2 * 0.9)));
-    camPos.copy(en.camFromPos).lerp(en.camToPos, c);
-    camLook.copy(en.camFromLook).lerp(en.camToLook, c);
-    if (offsetX !== 0 || offsetY !== 0) {
-      // Let the slide that cleared the heading go, so the door ends centred.
-      const k = 1 - c;
-      camera.setViewOffset(width, height, -offsetX * k, offsetY * k, width, height);
+    if (sc.door) {
+      const open = sc.out
+        ? 1 - ease(clamp01((t - sc.d1) / (sc.d2 * 0.8)))
+        : ease(clamp01((t - sc.d1 * 0.2) / (sc.d1 * 0.7)));
+      sc.door.rotation.y = DOOR_OPEN * open;
     }
 
-    if (en.settle && t >= en.d1 + en.d2 * ENTER_STEP_IN) {
-      en.settle();
-      en.settle = null;
+    const c = ease(clamp01(t / (total * 0.9)));
+    camPos.copy(sc.camFrom.pos).lerp(sc.camTo.pos, c);
+    camLook.copy(sc.camFrom.look).lerp(sc.camTo.look, c);
+    // The slide that clears the heading eases away on the way in, so the
+    // door ends centred, and back on the way out.
+    const k = sc.out ? c : 1 - c;
+    camera.setViewOffset(width, height, -sc.ox * k, sc.oy * k, width, height);
+
+    if (!sc.out) {
+      if (sc.settle && t >= sc.d1 + sc.d2 * ENTER_STEP_IN) {
+        sc.settle();
+        sc.settle = null;
+      }
+      return;
     }
+    if (t >= total) {
+      // Back on the island, as if the walk in had never happened.
+      script = null;
+      at = sc.stop;
+      target = sc.stop;
+      vel = 0;
+      viewStale = true;
+      spotsStale = true;
+      shadowsStale = true;
+      sc.settle?.();
+    }
+  }
+
+  /** Undoes a walk in or out at once. */
+  function endScript() {
+    const sc = script;
+    if (!sc) return;
+    script = null;
+    if (sc.door) sc.door.rotation.y = 0;
+    set.hero.root.visible = true;
+    vel = 0;
+    viewStale = true;
+    spotsStale = true;
+    shadowsStale = true;
+    sc.settle?.();
   }
 
   /**
@@ -647,7 +723,7 @@ export function createWorld(options: WorldOptions): World {
       s.anchor.anchor.getWorldPosition(tmp).project(camera);
       const x = ((tmp.x + 1) / 2) * width;
       const y = ((1 - tmp.y) / 2) * height;
-      const off = !!entering || tmp.z > 1 || x < -40 || x > width + 40 || y < -40 || y > height + 40;
+      const off = !!script || tmp.z > 1 || x < -40 || x > width + 40 || y < -40 || y > height + 40;
       if (off !== s.off) {
         s.off = off;
         s.el.toggleAttribute('data-off', off);
@@ -703,7 +779,7 @@ export function createWorld(options: WorldOptions): World {
 
   /** Whether anything is travelling: those frames run at full rate. */
   const travelling = () =>
-    !!entering || Math.abs(target - at) > 0.0008 || gait > 0.02 || leafLife < LEAF_LIFE_S || ringT < 1;
+    !!script || Math.abs(target - at) > 0.0008 || gait > 0.02 || leafLife < LEAF_LIFE_S || ringT < 1;
 
   function govern(ms: number) {
     if (tier === 2 || !travelling()) return;
@@ -789,8 +865,9 @@ export function createWorld(options: WorldOptions): World {
   return {
     setProgress(next, cut = false) {
       const clamped = Math.max(0, Math.min(last, next));
-      if (entering) {
-        target = clamped;
+      if (script) {
+        // A walk in or out has the figure: the scroll is caught up afterwards.
+        if (!script.out) target = clamped;
         return;
       }
       // A jump from a link, or a fling down most of the page, is a cut: a run
@@ -853,7 +930,7 @@ export function createWorld(options: WorldOptions): World {
     },
 
     setHot(stop, id) {
-      const anchor = id === null || entering ? undefined : anchorFor(stop, id);
+      const anchor = id === null || script ? undefined : anchorFor(stop, id);
       if (!anchor) {
         hot = null;
         ring.visible = false;
@@ -868,36 +945,106 @@ export function createWorld(options: WorldOptions): World {
       else wake();
     },
 
+    pickSpot(x, y) {
+      if (halted() || script) return null;
+      camera.updateMatrixWorld();
+      const right = tmp2.setFromMatrixColumn(camera.matrixWorld, 0).clone();
+      const site = pickAt(SITES, cur);
+      let best: SpotAnchor | null = null;
+      let bestDepth = Infinity;
+      for (const a of set.anchors) {
+        if (a.stop !== cur) continue;
+        // The object's outline on screen: its foot, its top, and one side.
+        const foot = tmp.set(a.hit.x, 0, a.hit.z).add(site).clone();
+        const top = foot.clone().setY(foot.y + a.hit.h).project(camera);
+        const side = foot.clone().addScaledVector(right, a.hit.w).project(camera);
+        foot.project(camera);
+        if (foot.z > 1 || foot.z < -1) continue;
+        const fx = ((foot.x + 1) / 2) * width;
+        const fy = ((1 - foot.y) / 2) * height;
+        const ty = ((1 - top.y) / 2) * height;
+        const half = Math.abs(((side.x + 1) / 2) * width - fx) + 6;
+        if (x < fx - half || x > fx + half || y < ty - 6 || y > fy + 6) continue;
+        if (foot.z < bestDepth) {
+          best = a;
+          bestDepth = foot.z;
+        }
+      }
+      return best ? { stop: best.stop, id: best.id } : null;
+    },
+
     enter(stop, id) {
       const anchor = anchorFor(stop, id);
-      if (!anchor || still() || halted() || !compiled || !active) return Promise.resolve();
+      if (!anchor || script || still() || halted() || !compiled || !active) return Promise.resolve();
       hot = null;
       ring.visible = false;
-      const from = set.hero.root.position.clone();
       const front = onIsland(stop, anchor.front, new Vector3());
       const into = onIsland(stop, anchor.into, new Vector3());
-      const look = anchor.anchor.getWorldPosition(new Vector3());
-      look.y = pickAt(SITES, stop).y + 1.4;
-      // The camera comes down behind the figure, looking into the object.
-      const back = front.clone().sub(into).setY(0).normalize();
-      const camToPos = front.clone().addScaledVector(back, 6).add(V(0, 2.6, 0));
+      const from = set.hero.root.position.clone();
       return new Promise<void>((settle) => {
-        entering = {
-          from,
-          front,
-          into,
+        script = {
+          out: false,
+          stop,
+          a: from,
+          b: front,
+          c: into,
           d1: Math.max(0.45, Math.min(1.1, from.distanceTo(front) / ENTER_SPEED)),
           d2: Math.max(0.35, front.distanceTo(into) / (ENTER_SPEED * 0.8)),
           t0: clock,
-          camFromPos: camPos.clone(),
-          camFromLook: camLook.clone(),
-          camToPos,
-          camToLook: look,
+          camFrom: { pos: camPos.clone(), look: camLook.clone() },
+          camTo: closeShot(stop, anchor, front, into),
+          ox: offsetX,
+          oy: offsetY,
+          door: anchor.door,
           settle,
         };
         spotsStale = true;
         wake();
       });
+    },
+
+    leave(stop, id) {
+      const anchor = anchorFor(stop, id);
+      if (!anchor || script || still() || dead) return Promise.resolve();
+      hot = null;
+      ring.visible = false;
+      // The figure belongs on this island, whatever the scroll said so far.
+      at = stop;
+      target = stop;
+      vel = 0;
+      const front = onIsland(stop, anchor.front, new Vector3());
+      const into = onIsland(stop, anchor.into, new Vector3());
+      const stand = pickAt(STANDS, stop).clone();
+      const inset = insetAt(stop);
+      const home = pickAt(poses, stop);
+      if (anchor.door) anchor.door.rotation.y = DOOR_OPEN;
+      set.hero.root.visible = false;
+      return new Promise<void>((settle) => {
+        script = {
+          out: true,
+          stop,
+          a: into,
+          b: front,
+          c: stand,
+          d1: Math.max(0.35, into.distanceTo(front) / (ENTER_SPEED * 0.8)),
+          d2: Math.max(0.45, Math.min(1.1, front.distanceTo(stand) / ENTER_SPEED)),
+          t0: clock,
+          camFrom: closeShot(stop, anchor, front, into),
+          camTo: { pos: home.pos.clone(), look: home.look.clone() },
+          ox: inset.left / 2,
+          oy: (inset.bottom - inset.top) / 2,
+          door: anchor.door,
+          settle,
+        };
+        spotsStale = true;
+        wake();
+      });
+    },
+
+    restore() {
+      endScript();
+      if (still()) draw();
+      else wake();
     },
 
     setDark(dark) {
@@ -938,7 +1085,7 @@ export function createWorld(options: WorldOptions): World {
     },
 
     pick(x, y) {
-      if (halted() || entering) return -1;
+      if (halted() || script) return -1;
       let best = -1;
       let bestDepth = Infinity;
       camera.updateMatrixWorld();
@@ -968,8 +1115,8 @@ export function createWorld(options: WorldOptions): World {
       dead = true;
       cancelAnimationFrame(raf);
       raf = 0;
-      entering?.settle?.();
-      entering = null;
+      script?.settle?.();
+      script = null;
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       for (const s of spots) {

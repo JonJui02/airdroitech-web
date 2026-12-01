@@ -19,6 +19,13 @@ export interface StageHandle {
    * once where there is no scene to walk in.
    */
   enter(stop: number, id: string): Promise<void>;
+  /**
+   * Walk the figure back out of an object, for a visitor returning. Waits for
+   * the scene if it has not loaded yet; settles at once if it never will.
+   */
+  leave(stop: number, id: string): Promise<void>;
+  /** Puts the island back as it was, if a walk in led nowhere. */
+  restore(): void;
 }
 
 interface StoryStageProps {
@@ -29,6 +36,12 @@ interface StoryStageProps {
   onNear: (stop: number) => void;
   /** The visitor tapped or clicked an island. */
   onPick: (stop: number) => void;
+  /** The pointer is over an object on the island in play, or has left it. */
+  onSpotHover: (stop: number, id: string | null) => void;
+  /** The visitor pressed an object. `touch` is true for a finger. */
+  onSpotPress: (stop: number, id: string, touch: boolean) => void;
+  /** The visitor tapped the scene where there is nothing to press. */
+  onBlank: () => void;
 }
 
 /** A press that moves less than this, and is this short, is a tap. */
@@ -51,7 +64,7 @@ const TAP_MS = 600;
  * on an island; vertical touches are left to the browser
  * (`touch-action: pan-y`), so the page scrolls straight through it.
  */
-export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
+export function StoryStage({ ref, index, onPick, onNear, onSpotHover, onSpotPress, onBlank }: StoryStageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const world = useRef<World | null>(null);
@@ -67,6 +80,10 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
     nearest.current = index;
     nearRef.current = onNear;
   }, [index, onNear]);
+  /** A walk out asked for before the scene had loaded. */
+  const pendingLeave = useRef<{ stop: number; id: string; settle: () => void } | null>(null);
+  /** The scene will not load: nothing to wait for. */
+  const failed = useRef(false);
 
   useImperativeHandle(
     ref,
@@ -92,6 +109,17 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
       },
       enter(stop, id) {
         return world.current ? world.current.enter(stop, id) : Promise.resolve();
+      },
+      leave(stop, id) {
+        if (world.current) return world.current.leave(stop, id);
+        if (failed.current) return Promise.resolve();
+        return new Promise<void>((settle) => {
+          pendingLeave.current?.settle();
+          pendingLeave.current = { stop, id, settle };
+        });
+      },
+      restore() {
+        world.current?.restore();
       },
     }),
     [],
@@ -146,10 +174,16 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
         w.setSpots(spots.current);
         // The visitor may have scrolled on while the chunk loaded.
         w.setProgress(progress.current, true);
+        const walkOut = pendingLeave.current;
+        pendingLeave.current = null;
+        if (walkOut) void w.leave(walkOut.stop, walkOut.id).then(walkOut.settle);
       } catch {
         // No WebGL, or the chunk failed to load: the illustration stays.
         w = null;
         world.current = null;
+        failed.current = true;
+        pendingLeave.current?.settle();
+        pendingLeave.current = null;
       }
     };
 
@@ -186,16 +220,32 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
       calm.removeEventListener('change', syncCalm);
       w?.dispose();
       world.current = null;
+      pendingLeave.current?.settle();
+      pendingLeave.current = null;
     };
   }, []);
 
-  /* ---------------- pointer: tap an island to walk to it ---------------- */
+  /* ---------------- pointer: the objects on the island, and the islands ---------------- */
 
   const press = useRef<{ x: number; y: number; t: number; id: number } | null>(null);
+  /** The object the mouse is over, so a hover is reported only when it changes. */
+  const over = useRef<string | null>(null);
 
   const stopUnder = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return world.current?.pick(e.clientX - r.left, e.clientY - r.top) ?? -1;
+  };
+
+  const spotUnder = (e: PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return world.current?.pickSpot(e.clientX - r.left, e.clientY - r.top) ?? null;
+  };
+
+  const hover = (stop: number, id: string | null) => {
+    const key = id === null ? null : `${stop}:${id}`;
+    if (key === over.current) return;
+    over.current = key;
+    onSpotHover(stop, id);
   };
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -208,14 +258,23 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
     press.current = null;
     if (!p || p.id !== e.pointerId) return;
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) >= TAP_PX || e.timeStamp - p.t >= TAP_MS) return;
+    // An object on this island first; failing that, another island to walk to.
+    const spot = spotUnder(e);
+    if (spot) {
+      onSpotPress(spot.stop, spot.id, e.pointerType !== 'mouse');
+      return;
+    }
     const stop = stopUnder(e);
     if (stop >= 0 && stop !== nearest.current) onPick(stop);
+    else onBlank();
   };
 
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse') return;
-    const stop = stopUnder(e);
-    e.currentTarget.style.cursor = stop >= 0 && stop !== nearest.current ? 'pointer' : '';
+    const spot = spotUnder(e);
+    hover(spot ? spot.stop : nearest.current, spot ? spot.id : null);
+    const stop = spot ? -1 : stopUnder(e);
+    e.currentTarget.style.cursor = spot || (stop >= 0 && stop !== nearest.current) ? 'pointer' : '';
   };
 
   return (
@@ -226,6 +285,9 @@ export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
       onPointerDown={onDown}
       onPointerUp={onUp}
       onPointerMove={onMove}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') hover(nearest.current, null);
+      }}
       onPointerCancel={() => {
         press.current = null;
       }}
