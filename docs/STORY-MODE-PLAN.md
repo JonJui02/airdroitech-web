@@ -521,8 +521,8 @@ is no door to go through. Back walks out the same way.
   only, and no colour from them becomes a token.
 - The Beam's light and the console's status light are teal-300. The approved
   preview showed them blue; the brand agent vetoed blue as a colour in code,
-  and nothing was added to the brand check. Blue needs its own explicit owner
-  decision.
+  and nothing was added to the brand check. The owner was asked and chose to
+  keep teal (2026-12-01). Blue stays out.
 - The two images are fetched only when the figure is within a stop of the
   Work island, so a visitor who never walks that far does not pay for them.
   Until an image arrives its screen is a plain pale panel.
