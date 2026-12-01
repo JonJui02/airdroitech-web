@@ -6,21 +6,23 @@ import {
   Fog,
   HemisphereLight,
   InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
   PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  RingGeometry,
   SRGBColorSpace,
   Scene,
   Texture,
   Vector3,
   WebGLRenderer,
   type Material,
-  type Mesh,
 } from 'three';
 import { INK, pickAt } from './build';
-import { SITES, STANDS, buildScenery, islandRadius } from './scenery';
+import { SITES, STANDS, buildScenery, islandRadius, type SpotAnchor } from './scenery';
 
 /**
  * The story world: a chain of low-poly islands the visitor's figure walks
@@ -28,13 +30,18 @@ import { SITES, STANDS, buildScenery, islandRadius } from './scenery';
  * import after first paint, so three.js is never in the page's first load.
  *
  * Safeguards (CLAUDE.md rule 3, story-mode exception) — do not remove them:
- * - Decorative only. Every word of the story is in the server HTML; the canvas
- *   and its floating tags are aria-hidden.
+ * - Every word of the story is in the server HTML. The canvas is aria-hidden;
+ *   the labels this module pins over objects are the page's own controls,
+ *   which it only moves.
  * - Stills: under reduced motion, or on a device that cannot keep up, nothing
- *   walks, flies, spins or drifts. One frame is drawn per change.
- * - Nothing moves the story on its own. The figure stands where `setProgress`
- *   puts it, and the page takes that from its own scroll position. The wheel
- *   and the touch are the browser's: nothing here listens for them.
+ *   walks, flies, spins or drifts. One frame is drawn per change, and a walk
+ *   in through a door is skipped.
+ * - Nothing moves the story on its own. The figure goes where `setProgress`
+ *   puts it, which the page takes from its own scroll position, or into an
+ *   object the visitor has chosen. The wheel and the touch are the browser's:
+ *   nothing here listens for them.
+ * - The figure walks at a walking pace, and runs to catch up if the page has
+ *   been scrolled ahead of it. It never sprints at the speed of a flick.
  * - The loop stops when the tab is hidden or the canvas is off screen, slows to
  *   30 frames a second (20 on phones) while nothing is travelling, redraws the
  *   shadow map only while something travels, and is capped at 2x pixel density.
@@ -42,18 +49,28 @@ import { SITES, STANDS, buildScenery, islandRadius } from './scenery';
  *   teal-100 at dusk.
  */
 
+/** How much of the canvas the stop's heading and controls cover, in CSS pixels. */
+export interface Inset {
+  top: number;
+  bottom: number;
+  left: number;
+}
+
+/** A label on the page, pinned by this module to an object on an island. */
+export interface SpotElement {
+  stop: number;
+  id: string;
+  el: HTMLElement;
+}
+
 export interface WorldOptions {
   canvas: HTMLCanvasElement;
-  /** Holds the floating tags. The world creates and removes its children. */
-  tagLayer: HTMLElement;
-  /** Tag text per stop, in the order scenery.ts anchors them. */
-  tags: readonly (readonly string[])[];
   /** Where the figure starts along the path, in stops (0 is the first island). */
   start: number;
   reduce: boolean;
   dark: boolean;
-  /** Which of Air, Droi, Tech is lit: 0..2, or -1 for none. */
-  onHot?: (part: number) => void;
+  /** The figure has come nearest a different island. */
+  onNear?: (stop: number) => void;
   /** The first frame is on the canvas. */
   onReady?: () => void;
   /**
@@ -64,20 +81,25 @@ export interface WorldOptions {
   onLost?: () => void;
 }
 
-/** How much of the canvas a stop's caption covers, in CSS pixels. */
-export interface Inset {
-  left: number;
-  bottom: number;
-}
-
 export interface World {
   /**
    * Where the figure should be along the path, in stops: 2 is the third
-   * island, 2.5 is half-way across the bridge after it.
+   * island, 2.5 is half-way across the bridge after it. `cut` places it there
+   * at once, for a jump from a link.
    */
-  setProgress(at: number): void;
-  /** The caption's cover at each stop, so each island is framed clear of it. */
+  setProgress(at: number, cut?: boolean): void;
+  /** What each stop's heading covers, so each island is framed clear of it. */
   setInsets(insets: readonly Inset[]): void;
+  /** The labels to pin over objects. Measured on arrival, and again on resize. */
+  setSpots(spots: readonly SpotElement[]): void;
+  /** The object under the visitor's pointer or focus gets a ring; null clears it. */
+  setHot(stop: number, id: string | null): void;
+  /**
+   * The figure walks to the object and into it, and the camera follows. The
+   * promise settles when it is far enough in for the page to change. Under
+   * stills it settles at once.
+   */
+  enter(stop: number, id: string): Promise<void>;
   setDark(dark: boolean): void;
   setReduce(reduce: boolean): void;
   /** Canvas box, in CSS pixels. */
@@ -100,26 +122,78 @@ const SHOTS: readonly { off: Vector3; look: Vector3 }[] = [
   { off: V(0, 8, 15.5), look: V(0, 1.4, -1) },
   { off: V(-5, 6, 14), look: V(0, 1.8, -1) },
   { off: V(0, 5.5, 13.5), look: V(0, 1.6, -1) },
-  // The summit: far enough back, and aimed high enough, to hold the sun.
-  { off: V(-10, 7, 15), look: V(4, 3.7, -6) },
+  // The summit: the gate centred, with the sun over its shoulder.
+  { off: V(-8, 6.5, 14), look: V(2, 2.4, -2.5) },
 ];
 
-/** How far the legs swing per stop walked, in radians: about three strides a bridge. */
-const STRIDE = 18;
-const NO_INSET: Inset = { left: 0, bottom: 0 };
+/*
+ * The walk. Speeds are in stops a second: one stop is one bridge, about
+ * eight times the figure's height.
+ *
+ * The figure walks at WALK. When the page is scrolled further ahead than one
+ * stop it breaks into a run, up to RUN, and leans into it. A gap wider than
+ * CUT (a fast fling down the whole page) is closed at once instead of being
+ * run, which would take seconds.
+ */
+const WALK = 0.6;
+const RUN = 1.25;
+const CUT = 3.5;
+/** How quickly the figure gets up to speed, and slows to a stop. */
+const ACCEL = 4;
+/** Leg swings a second: about two steps a second walking, three running. */
+const CADENCE_WALK = 13.5;
+const CADENCE_RUN = 20;
 
-/** Seconds each of Air, Droi, Tech stays lit. */
-const HOT_S = 2.4;
+/** The walk in through a door: units a second, and the pause before the page changes. */
+const ENTER_SPEED = 4.2;
+const ENTER_STEP_IN = 0.55;
+
 const LEAVES = 70;
 const LEAF_LIFE_S = 4;
 
 /** The governor steps down after this many slow travelling frames in a row. */
 const SLOW_FRAMES = 45;
 
+const NO_INSET: Inset = { top: 0, bottom: 0, left: 0 };
+
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+
+interface PlacedSpot extends SpotElement {
+  anchor: SpotAnchor;
+  /** Where the page lays the label out, before this module moves it. */
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+  /** The label's bubble, which opens beside it. */
+  bubble: HTMLElement | null;
+  bw: number;
+  bh: number;
+  measured: boolean;
+  /** Last values written, so the DOM is touched only on change. */
+  off: boolean | null;
+  bx: number | null;
+  below: boolean | null;
+}
+
+interface Entering {
+  from: Vector3;
+  front: Vector3;
+  into: Vector3;
+  /** Seconds for each leg of the walk. */
+  d1: number;
+  d2: number;
+  t0: number;
+  camFromPos: Vector3;
+  camFromLook: Vector3;
+  camToPos: Vector3;
+  camToLook: Vector3;
+  settle: (() => void) | null;
+}
 
 export function createWorld(options: WorldOptions): World {
-  const { canvas, tagLayer } = options;
+  const { canvas } = options;
   const last = SITES.length - 1;
 
   // Ask for the context here rather than letting the renderer do it: where
@@ -157,6 +231,8 @@ export function createWorld(options: WorldOptions): World {
   scene.add(sun, sun.target);
 
   const set = buildScenery(scene);
+  // Turn first, then lean: the figure leans forward along the way it faces.
+  set.hero.root.rotation.order = 'YXZ';
 
   /* ---------------- theme: the same world, by day or at dusk ---------------- */
 
@@ -187,18 +263,15 @@ export function createWorld(options: WorldOptions): World {
   }
   applyTheme(options.dark);
 
-  /* ---------------- floating tags ---------------- */
+  /* ---------------- the ring under whatever the visitor points at ---------------- */
 
-  const tags = set.anchors.map((a) => {
-    const el = document.createElement('span');
-    el.className = 'story-tag';
-    el.textContent = pickAt(pickAt(options.tags, a.stop), a.part);
-    tagLayer.appendChild(el);
-    // Width and height are measured on first use, and again after a resize.
-    return { ...a, el, w: 0, h: 0 };
-  });
-  /** Boxes of the tags placed this frame, so later ones can step over them. */
-  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const ringMaterial = new MeshBasicMaterial({ color: INK.leaf, transparent: true, opacity: 0.9, depthWrite: false });
+  // Wide enough to show round the base of a monument or a doorway.
+  const ring = new Mesh(new RingGeometry(1.45, 1.75, 48), ringMaterial);
+  ring.rotation.x = -Math.PI / 2;
+  ring.visible = false;
+  scene.add(ring);
+  let ringT = 1;
 
   /* ---------------- the leaf burst at the last stop ---------------- */
 
@@ -233,8 +306,9 @@ export function createWorld(options: WorldOptions): World {
   let height = 1;
   /** Where the page's scroll says the figure should be, in stops. */
   let target = Math.max(0, Math.min(last, options.start));
-  /** Where the figure is: `target`, followed a little behind. */
+  /** Where the figure is, and how fast it is going (stops a second). */
   let at = target;
+  let vel = 0;
   /** The nearest stop, and whether the figure is standing on it. */
   let cur = Math.round(at);
   let arrived = false;
@@ -248,13 +322,16 @@ export function createWorld(options: WorldOptions): World {
   let insets: readonly Inset[] = [];
   /** The camera at each stop, worked out by `reframe`. */
   const poses = SITES.map(() => ({ pos: new Vector3(), look: new Vector3() }));
-  /** How far the picture is slid to clear the caption, and whether to set it again. */
+  /** How far the picture is slid to clear the heading, and whether to set it again. */
   let offsetX = 0;
   let offsetY = 0;
   let viewStale = true;
+  let spots: PlacedSpot[] = [];
+  /** The spot with a ring under it. */
+  let hot: { stop: number; id: string } | null = null;
+  let entering: Entering | null = null;
   let clock = 0;
   let yaw = 0;
-  let hot = -1;
   let reduce = options.reduce;
   /** 0 full, 1 one-times density and no shadows, 2 stills. */
   let tier = 0;
@@ -267,8 +344,10 @@ export function createWorld(options: WorldOptions): World {
   let compiled = false;
   /** The shadow map needs one more pass (after a cut, a resize, a theme change). */
   let shadowsStale = true;
-  /** Tag positions or states may have changed since they were last written. */
-  let tagsStale = true;
+  /** Label positions may have changed since they were last written. */
+  let spotsStale = true;
+  /** Labels must be measured again before they are placed. */
+  let spotsUnmeasured = true;
   /** Disposed: nothing runs again. */
   let dead = false;
   /** Context lost: paused until the browser hands it back. */
@@ -279,6 +358,7 @@ export function createWorld(options: WorldOptions): World {
   const camLook = new Vector3();
   const tmp = new Vector3();
   const tmp2 = new Vector3();
+  const tmp3 = new Vector3();
 
   const still = () => reduce || tier === 2;
 
@@ -286,8 +366,7 @@ export function createWorld(options: WorldOptions): World {
 
   /**
    * Works out the camera for every stop. Each island is framed in the part of
-   * the canvas its caption leaves free: beside it on a wide screen, above it
-   * on a phone.
+   * the canvas its heading leaves free.
    */
   function reframe() {
     poses.forEach((p, i) => {
@@ -295,19 +374,19 @@ export function createWorld(options: WorldOptions): World {
       const site = pickAt(SITES, i);
       const inset = insetAt(i);
       const freeW = Math.max(120, width - inset.left);
-      const freeH = Math.max(120, height - inset.bottom);
+      const freeH = Math.max(120, height - inset.top - inset.bottom);
       const a = freeW / freeH;
       // Pull back on a narrow view so the whole island stays in frame...
       let far = a < 1 ? 1 + (1 - a) * 1.1 : 1;
       far *= a < 1.5 ? 1.3 : 1.15;
-      // ...and again where the caption takes height: the field of view spans
-      // the whole canvas, and the island has only what is above the caption.
+      // ...and again where the heading takes height: the field of view spans
+      // the whole canvas, and the island has only what is left.
       far *= height / freeH;
       p.pos.copy(shot.off).multiplyScalar(far).add(site);
       p.look.copy(shot.look).add(site);
     });
     viewStale = true;
-    tagsStale = true;
+    spotsStale = true;
     shadowsStale = true;
   }
 
@@ -316,84 +395,127 @@ export function createWorld(options: WorldOptions): World {
     return tmp2.copy(pickAt(STANDS, k)).lerp(pickAt(STANDS, k + 1), s - k);
   }
 
+  const anchorFor = (stop: number, id: string) => set.anchors.find((a) => a.stop === stop && a.id === id);
+
+  /** The ground point of an anchor's island, in world space. */
+  function onIsland(stop: number, local: Vector3, out: Vector3) {
+    return out.copy(local).add(pickAt(SITES, stop));
+  }
+
+  /** Legs, arms, bob and lean for a figure moving at `speed` stops a second. */
+  function pose(speed: number, dt: number) {
+    const running = clamp01((speed - WALK) / (RUN - WALK));
+    const cadence = speed <= WALK ? (speed / WALK) * CADENCE_WALK : CADENCE_WALK + running * (CADENCE_RUN - CADENCE_WALK);
+    phase += cadence * dt;
+    const swing = Math.sin(phase) * gait * (0.55 + running * 0.3);
+    const { hero } = set;
+    hero.legL.rotation.x = swing;
+    hero.legR.rotation.x = -swing;
+    hero.armL.rotation.x = -swing * (0.85 + running * 0.4);
+    hero.armR.rotation.x = swing * (0.85 + running * 0.4);
+    hero.root.rotation.x += (running * 0.16 * gait - hero.root.rotation.x) * Math.min(1, dt * 8);
+    return Math.abs(Math.sin(phase)) * gait * (0.06 + running * 0.08);
+  }
+
+  function face(direction: number, dt: number) {
+    const { hero } = set;
+    let turn = direction - hero.root.rotation.y;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    hero.root.rotation.y += turn * Math.min(1, still() ? 1 : dt * 8);
+  }
+
   /* ---------------- one step of the world ---------------- */
 
   function step(dt: number) {
     clock += dt;
     const drift = still() ? 0 : dt;
-
-    // The figure follows the page's scroll, a little behind it, so the steps
-    // of a wheel become a walk. In a still it stands on the nearest island.
     const prev = at;
-    if (still()) at = Math.round(target);
-    else {
-      at += (target - at) * (1 - Math.exp(-dt * 9));
-      if (Math.abs(target - at) < 0.0004) at = target;
-    }
-    shifting = at !== prev;
-    if (shifting) {
-      travelled = true;
-      const a = heroAt(prev).clone();
-      const b = heroAt(at);
-      if (a.distanceToSquared(b) > 1e-8) yaw = Math.atan2(b.x - a.x, b.z - a.z);
-      phase += Math.abs(at - prev) * STRIDE;
-    }
-    const walking = !still() && dt > 0 && Math.abs(at - prev) / dt > 0.03;
-    gait += ((walking ? 1 : 0) - gait) * Math.min(1, still() ? 1 : dt * 10);
-    const hp = heroAt(at);
-    const stride = Math.sin(phase) * gait;
     const { hero } = set;
-    hero.root.position.set(hp.x, hp.y + Math.abs(stride) * 0.08, hp.z);
-    hero.legL.rotation.x = stride * 0.6;
-    hero.legR.rotation.x = -stride * 0.6;
-    hero.armL.rotation.x = -stride * 0.5;
-    hero.armR.rotation.x = stride * 0.5;
-    // It faces the way it walks, forwards or back, and the visitor at rest.
-    let turn = (gait > 0.2 ? yaw : 0) - hero.root.rotation.y;
-    while (turn > Math.PI) turn -= Math.PI * 2;
-    while (turn < -Math.PI) turn += Math.PI * 2;
-    hero.root.rotation.y += turn * Math.min(1, still() ? 1 : dt * 8);
 
-    // The camera: between the two stops' cameras, with a rise over the bridge.
-    const k = Math.min(Math.floor(at), last - 1);
-    const e = ease(at - k);
-    const from = pickAt(poses, k);
-    const to = pickAt(poses, k + 1);
-    camPos.copy(from.pos).lerp(to.pos, e);
-    camPos.y += still() ? 0 : Math.sin(e * Math.PI) * 2.5;
-    camLook.copy(from.look).lerp(to.look, e);
+    if (entering) {
+      stepEnter(dt);
+    } else {
+      // Follow the page's scroll: speed up to a walk, or a run if the page is
+      // well ahead, and ease to a stop on arrival. In a still, stand on the
+      // nearest island.
+      if (still()) {
+        at = Math.round(target);
+        vel = 0;
+      } else {
+        const gap = target - at;
+        const top = WALK + clamp01((Math.abs(gap) - 0.9) / 0.8) * (RUN - WALK);
+        const want = Math.max(-top, Math.min(top, gap * 2.2));
+        vel += (want - vel) * (1 - Math.exp(-dt * ACCEL));
+        const next = at + vel * dt;
+        // Never step past the target.
+        if ((target - next) * gap <= 0 || (Math.abs(gap) < 0.0008 && Math.abs(vel) < 0.02)) {
+          at = target;
+          vel = 0;
+        } else at = next;
+      }
+      shifting = at !== prev;
+      if (shifting) {
+        travelled = true;
+        const a = heroAt(prev).clone();
+        const b = heroAt(at);
+        if (a.distanceToSquared(b) > 1e-8) yaw = Math.atan2(b.x - a.x, b.z - a.z);
+      }
+      const speed = Math.abs(vel);
+      gait += ((speed > 0.04 && !still() ? 1 : 0) - gait) * Math.min(1, still() ? 1 : dt * 8);
+      const bob = pose(speed, dt);
+      const hp = heroAt(at);
+      hero.root.position.set(hp.x, hp.y + bob, hp.z);
+      // It faces the way it walks, forwards or back, and the visitor at rest.
+      face(gait > 0.2 ? yaw : 0, dt);
+
+      // The camera: between the two stops' cameras, with a rise over the bridge.
+      const k = Math.min(Math.floor(at), last - 1);
+      const e = ease(at - k);
+      const from = pickAt(poses, k);
+      const to = pickAt(poses, k + 1);
+      camPos.copy(from.pos).lerp(to.pos, e);
+      camPos.y += still() ? 0 : Math.sin(e * Math.PI) * 2.5;
+      camLook.copy(from.look).lerp(to.look, e);
+
+      // Slide the picture so the island sits in what the heading leaves free.
+      const ia = insetAt(k);
+      const ib = insetAt(k + 1);
+      const ox = (ia.left + (ib.left - ia.left) * e) / 2;
+      const oy = (ia.bottom - ia.top + (ib.bottom - ib.top - (ia.bottom - ia.top)) * e) / 2;
+      if (viewStale || Math.abs(ox - offsetX) > 0.5 || Math.abs(oy - offsetY) > 0.5) {
+        viewStale = false;
+        offsetX = ox;
+        offsetY = oy;
+        camera.setViewOffset(width, height, -ox, oy, width, height);
+      }
+    }
+
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    // Slide the picture so the island sits in what the caption leaves free.
-    const ia = insetAt(k);
-    const ib = insetAt(k + 1);
-    const ox = (ia.left + (ib.left - ia.left) * e) / 2;
-    const oy = (ia.bottom + (ib.bottom - ia.bottom) * e) / 2;
-    if (viewStale || Math.abs(ox - offsetX) > 0.5 || Math.abs(oy - offsetY) > 0.5) {
-      viewStale = false;
-      offsetX = ox;
-      offsetY = oy;
-      camera.setViewOffset(width, height, -ox, oy, width, height);
-    }
-    // The tags are projected below, before the renderer would do this itself.
+    // Labels are projected below, before the renderer would do this itself.
     camera.updateMatrixWorld();
 
-    // Standing on a stop: its tags come up, and at the last one, the leaves.
+    // Nearest island, and standing on it.
     const near = Math.round(at);
-    const settled = Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
-    if (near !== cur || settled !== arrived) {
-      const landing = settled && !arrived;
+    const settled = !entering && Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
+    if (near !== cur) {
       cur = near;
+      spotsStale = true;
+      if (hot && hot.stop !== cur) hot = null;
+      options.onNear?.(cur);
+    }
+    if (settled !== arrived) {
+      const landing = settled && !arrived;
       arrived = settled;
-      tagsStale = true;
       shadowsStale = true;
       if (landing && cur === last && travelled && !still() && leafLife >= LEAF_LIFE_S) burst();
     }
 
     // The light follows the figure, so its shadow map only ever has to cover
     // the island in play.
-    sun.target.position.copy(hp);
-    sun.position.copy(hp).add(tmp.set(18, 30, 14));
+    sun.target.position.copy(hero.root.position);
+    sun.position.copy(hero.root.position).add(tmp.set(18, 30, 14));
 
     // Ambient life.
     for (const r of set.rotors) r.rotation.z -= drift * 1.6;
@@ -422,17 +544,18 @@ export function createWorld(options: WorldOptions): World {
       r.material.opacity = still() ? 0.8 : 1 - r.t;
     }
 
-    // Air, Droi, Tech light up one at a time while the figure is with them.
-    const nextHot = cur === 1 && arrived && !still() ? Math.floor(clock / HOT_S) % 3 : -1;
-    if (nextHot !== hot) {
-      hot = nextHot;
-      tagsStale = true;
-      options.onHot?.(hot);
-    }
+    // Air, Droi or Tech swells while its label is pointed at.
+    const lit = hot && hot.stop === 1 ? ['air', 'droi', 'tech'].indexOf(hot.id) : -1;
     set.monuments.forEach((m, k) => {
-      const target = k === hot ? 1.12 : 1;
-      m.scale.setScalar(m.scale.x + (target - m.scale.x) * Math.min(1, still() ? 1 : dt * 6));
+      const want = k === lit ? 1.14 : 1;
+      m.scale.setScalar(m.scale.x + (want - m.scale.x) * Math.min(1, still() ? 1 : dt * 8));
     });
+
+    // The ring settles into place over 200 ms.
+    if (ring.visible && ringT < 1) {
+      ringT = still() ? 1 : Math.min(1, ringT + dt / 0.2);
+      ring.scale.setScalar(0.7 + 0.3 * ease(ringT));
+    }
 
     // Leaves.
     if (leafLife < LEAF_LIFE_S) {
@@ -450,48 +573,110 @@ export function createWorld(options: WorldOptions): World {
       if (leafLife >= LEAF_LIFE_S) leaves.visible = false;
     }
 
-    // Tags follow their anchors. The camera is still once it has landed, so
-    // this only runs while something travels or after a change.
-    if (tagsStale || shifting) placeTags();
+    if (spotsStale || shifting || entering) placeSpots();
   }
 
-  function placeTags() {
-    tagsStale = false;
-    // Read pass: measure any tag not yet measured, before anything is written,
-    // so the browser lays out once rather than once per tag.
-    for (const t of tags) {
-      if (t.stop === cur && !t.w) {
-        t.w = t.el.offsetWidth;
-        t.h = t.el.offsetHeight;
-      }
+  /** The walk in: to the front of the object, then on into it. */
+  function stepEnter(dt: number) {
+    const en = entering;
+    if (!en) return;
+    const t = clock - en.t0;
+    const { hero } = set;
+    const p = tmp3;
+    let moving = true;
+    if (t < en.d1) {
+      p.copy(en.from).lerp(en.front, ease(t / en.d1));
+      tmp.copy(en.front).sub(en.from);
+    } else if (t < en.d1 + en.d2) {
+      p.copy(en.front).lerp(en.into, (t - en.d1) / en.d2);
+      tmp.copy(en.into).sub(en.front);
+    } else {
+      p.copy(en.into);
+      tmp.set(0, 0, 0);
+      moving = false;
     }
-    // Write pass. On a narrow canvas neighbours would collide, so each tag
-    // steps up over any already placed, and none leaves the box.
-    placed.length = 0;
-    for (const t of tags) {
-      let show = t.stop === cur && arrived;
-      if (show) {
-        t.anchor.getWorldPosition(tmp).project(camera);
-        if (tmp.z > 1) show = false;
-        else {
-          const x = ((tmp.x + 1) / 2) * width;
-          const y = ((1 - tmp.y) / 2) * height;
-          const left = Math.max(4, Math.min(width - t.w - 4, x - t.w / 2));
-          let top = y - t.h;
-          for (let guard = 0; guard < placed.length; guard++) {
-            const hit = placed.find(
-              (b) => left < b.x1 + 4 && left + t.w > b.x0 - 4 && top < b.y1 + 4 && top + t.h > b.y0 - 4,
-            );
-            if (!hit) break;
-            top = hit.y0 - t.h - 4;
-          }
-          top = Math.max(4, top);
-          placed.push({ x0: left, x1: left + t.w, y0: top, y1: top + t.h });
-          t.el.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
-        }
+    shifting = true;
+    if (tmp.lengthSq() > 1e-6) yaw = Math.atan2(tmp.x, tmp.z);
+    gait += ((moving ? 1 : 0) - gait) * Math.min(1, dt * 8);
+    const bob = pose(moving ? WALK : 0, dt);
+    hero.root.position.set(p.x, p.y + bob, p.z);
+    face(yaw, dt);
+    // Through the door: the figure is gone once it is past the threshold.
+    hero.root.visible = t < en.d1 + en.d2 * 0.8;
+
+    const c = ease(clamp01(t / (en.d1 + en.d2 * 0.9)));
+    camPos.copy(en.camFromPos).lerp(en.camToPos, c);
+    camLook.copy(en.camFromLook).lerp(en.camToLook, c);
+    if (offsetX !== 0 || offsetY !== 0) {
+      // Let the slide that cleared the heading go, so the door ends centred.
+      const k = 1 - c;
+      camera.setViewOffset(width, height, -offsetX * k, offsetY * k, width, height);
+    }
+
+    if (en.settle && t >= en.d1 + en.d2 * ENTER_STEP_IN) {
+      en.settle();
+      en.settle = null;
+    }
+  }
+
+  /**
+   * Pins the current stop's labels over their objects. The page lays every
+   * label out in a stack at the foot of the screen; this moves each one with
+   * a transform, so nothing on the page shifts.
+   */
+  function placeSpots() {
+    spotsStale = false;
+    const mine = spots.filter((s) => s.stop === cur);
+    // Read pass: measure before anything is written, so the browser lays out
+    // once rather than once per label.
+    for (const s of mine) {
+      if (s.measured && !spotsUnmeasured) continue;
+      s.ox = s.el.offsetLeft;
+      s.oy = s.el.offsetTop;
+      s.w = s.el.offsetWidth;
+      s.h = s.el.offsetHeight;
+      s.bw = s.bubble?.offsetWidth ?? 0;
+      s.bh = s.bubble?.offsetHeight ?? 0;
+      s.measured = true;
+    }
+    spotsUnmeasured = false;
+
+    // Write pass. Neighbours that would collide step up over one another.
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (const s of mine) {
+      s.anchor.anchor.getWorldPosition(tmp).project(camera);
+      const x = ((tmp.x + 1) / 2) * width;
+      const y = ((1 - tmp.y) / 2) * height;
+      const off = !!entering || tmp.z > 1 || x < -40 || x > width + 40 || y < -40 || y > height + 40;
+      if (off !== s.off) {
+        s.off = off;
+        s.el.toggleAttribute('data-off', off);
       }
-      t.el.classList.toggle('is-shown', show);
-      t.el.classList.toggle('is-hot', show && t.stop === 1 && t.part === hot);
+      if (off) continue;
+      const left = Math.max(6, Math.min(width - s.w - 6, x - s.w / 2));
+      let top = y - s.h - 4;
+      for (let guard = 0; guard < placed.length; guard++) {
+        const hit = placed.find((b) => left < b.x1 + 4 && left + s.w > b.x0 - 4 && top < b.y1 + 4 && top + s.h > b.y0 - 4);
+        if (!hit) break;
+        top = hit.y0 - s.h - 4;
+      }
+      const floor = insetAt(cur).top + 4;
+      top = Math.max(floor, Math.min(height - s.h - 4, top));
+      placed.push({ x0: left, x1: left + s.w, y0: top, y1: top + s.h });
+      s.el.style.transform = `translate(${(left - s.ox).toFixed(1)}px, ${(top - s.oy).toFixed(1)}px)`;
+      // Where its bubble opens: centred on the label, but never past an edge
+      // of the screen; and below the label if there is no room above it.
+      const bubbleLeft = Math.max(8, Math.min(width - 8 - s.bw, left + s.w / 2 - s.bw / 2));
+      const bx = Math.round(bubbleLeft - left);
+      if (bx !== s.bx) {
+        s.bx = bx;
+        s.el.style.setProperty('--bx', `${bx}px`);
+      }
+      const below = top - s.bh - 12 < floor;
+      if (below !== s.below) {
+        s.below = below;
+        s.el.toggleAttribute('data-below', below);
+      }
     }
   }
 
@@ -517,7 +702,8 @@ export function createWorld(options: WorldOptions): World {
   }
 
   /** Whether anything is travelling: those frames run at full rate. */
-  const travelling = () => Math.abs(target - at) > 0.0004 || gait > 0.02 || leafLife < LEAF_LIFE_S;
+  const travelling = () =>
+    !!entering || Math.abs(target - at) > 0.0008 || gait > 0.02 || leafLife < LEAF_LIFE_S || ringT < 1;
 
   function govern(ms: number) {
     if (tier === 2 || !travelling()) return;
@@ -575,7 +761,7 @@ export function createWorld(options: WorldOptions): World {
   const onRestored = () => {
     lost = false;
     ready = false;
-    tagsStale = true;
+    spotsStale = true;
     shadowsStale = true;
     // The box may have changed size while the context was away.
     renderer.setSize(width, height, false);
@@ -601,21 +787,26 @@ export function createWorld(options: WorldOptions): World {
     });
 
   return {
-    setProgress(next) {
+    setProgress(next, cut = false) {
       const clamped = Math.max(0, Math.min(last, next));
-      if (clamped === target) return;
-      const stopChanged = Math.round(clamped) !== Math.round(target);
-      // A jump of more than two stops (a link to a far stop) is a cut, not a
-      // sprint through everything in between.
-      if (Math.abs(clamped - at) > 2.2) {
+      if (entering) {
+        target = clamped;
+        return;
+      }
+      // A jump from a link, or a fling down most of the page, is a cut: a run
+      // that long would take seconds.
+      if (cut || Math.abs(clamped - at) > CUT) {
         at = clamped;
-        tagsStale = true;
+        vel = 0;
+        spotsStale = true;
         shadowsStale = true;
       }
+      if (clamped === target && !cut) return;
+      const stopChanged = Math.round(clamped) !== Math.round(target);
       target = clamped;
       // A still only changes when the nearest island does.
       if (!still()) wake();
-      else if (stopChanged) draw();
+      else if (stopChanged || cut) draw();
     },
 
     setInsets(next) {
@@ -624,6 +815,89 @@ export function createWorld(options: WorldOptions): World {
       if (raf) return;
       if (ready || still()) draw();
       else wake();
+    },
+
+    setSpots(next) {
+      // Labels no longer handed over go back to where the page put them.
+      const kept = new Set(next.map((s) => s.el));
+      for (const s of spots) {
+        if (kept.has(s.el)) continue;
+        s.el.style.removeProperty('transform');
+        s.el.style.removeProperty('--bx');
+        s.el.removeAttribute('data-off');
+        s.el.removeAttribute('data-below');
+      }
+      spots = [];
+      for (const s of next) {
+        const anchor = anchorFor(s.stop, s.id);
+        if (!anchor) continue;
+        spots.push({
+          ...s,
+          anchor,
+          ox: 0,
+          oy: 0,
+          w: 0,
+          h: 0,
+          bubble: s.el.querySelector<HTMLElement>('.story-bubble'),
+          bw: 0,
+          bh: 0,
+          measured: false,
+          off: null,
+          bx: null,
+          below: null,
+        });
+      }
+      spotsStale = true;
+      spotsUnmeasured = true;
+      if (!raf && ready) draw();
+    },
+
+    setHot(stop, id) {
+      const anchor = id === null || entering ? undefined : anchorFor(stop, id);
+      if (!anchor) {
+        hot = null;
+        ring.visible = false;
+      } else {
+        hot = { stop, id: anchor.id };
+        // Round the object's base: its front point, stepped back to its centre.
+        onIsland(stop, anchor.front, ring.position).add(tmp.set(0, 0.04, -1.2));
+        ring.visible = true;
+        ringT = 0;
+      }
+      if (still()) draw();
+      else wake();
+    },
+
+    enter(stop, id) {
+      const anchor = anchorFor(stop, id);
+      if (!anchor || still() || halted() || !compiled || !active) return Promise.resolve();
+      hot = null;
+      ring.visible = false;
+      const from = set.hero.root.position.clone();
+      const front = onIsland(stop, anchor.front, new Vector3());
+      const into = onIsland(stop, anchor.into, new Vector3());
+      const look = anchor.anchor.getWorldPosition(new Vector3());
+      look.y = pickAt(SITES, stop).y + 1.4;
+      // The camera comes down behind the figure, looking into the object.
+      const back = front.clone().sub(into).setY(0).normalize();
+      const camToPos = front.clone().addScaledVector(back, 6).add(V(0, 2.6, 0));
+      return new Promise<void>((settle) => {
+        entering = {
+          from,
+          front,
+          into,
+          d1: Math.max(0.45, Math.min(1.1, from.distanceTo(front) / ENTER_SPEED)),
+          d2: Math.max(0.35, front.distanceTo(into) / (ENTER_SPEED * 0.8)),
+          t0: clock,
+          camFromPos: camPos.clone(),
+          camFromLook: camLook.clone(),
+          camToPos,
+          camToLook: look,
+          settle,
+        };
+        spotsStale = true;
+        wake();
+      });
     },
 
     setDark(dark) {
@@ -643,18 +917,11 @@ export function createWorld(options: WorldOptions): World {
 
     resize(w, h) {
       if (dead || w < 2 || h < 2) return;
-      if (lost) {
-        // Keep the size for when the context comes back.
-        width = w;
-        height = h;
-        return;
-      }
       width = w;
       height = h;
-      // Tag type size follows the breakpoint: measure again.
-      for (const t of tags) t.w = 0;
-      tagsStale = true;
-      shadowsStale = true;
+      // Labels' sizes follow the breakpoint: measure again.
+      spotsUnmeasured = true;
+      if (lost) return;
       renderer.setSize(w, h, false);
       reframe();
       if (raf) return;
@@ -671,7 +938,7 @@ export function createWorld(options: WorldOptions): World {
     },
 
     pick(x, y) {
-      if (halted()) return -1;
+      if (halted() || entering) return -1;
       let best = -1;
       let bestDepth = Infinity;
       camera.updateMatrixWorld();
@@ -701,9 +968,14 @@ export function createWorld(options: WorldOptions): World {
       dead = true;
       cancelAnimationFrame(raf);
       raf = 0;
+      entering?.settle?.();
+      entering = null;
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
-      for (const t of tags) t.el.remove();
+      for (const s of spots) {
+        s.el.style.removeProperty('transform');
+        s.el.removeAttribute('data-off');
+      }
       const materials = new Set<Material>();
       scene.traverse((o) => {
         const m = o as Partial<Mesh>;

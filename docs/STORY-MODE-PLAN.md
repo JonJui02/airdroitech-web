@@ -50,31 +50,30 @@ Seven stops. The visitor is the walking figure.
 
 ### Scrolling is the control
 
-The first build had Next, Back and Play buttons. They are gone. The page
-scrolls like any page, and scrolling is what moves the figure: scroll down and
-it walks to the next island, scroll up and it walks back. On a phone that is a
-thumb on the page; on a desktop the wheel, the trackpad, the keyboard (Space,
-Page Down, the arrows) or the scrollbar.
+Scrolling the page moves the figure: down to walk on, up to walk back. On a
+phone that is a thumb on the page; on a desktop the wheel, the trackpad, the
+keyboard or the scrollbar. The figure keeps a walking pace and runs to catch up
+(section 14).
 
-The page is seven sections, each one screen tall. The scene is pinned behind
-them. Each section pins in turn with its caption at the foot of the screen, and
-the next caption slides up over it, so no caption ever crosses the scene and
-the walk is never hidden.
+There is no caption card (section 14). The scene fills the screen; each stop's
+heading floats over the sky, and the rest of its story is on labels pinned to
+the island's objects.
 
 This is scroll-driven, not scroll-jacked. Nothing listens for the wheel or a
 touch, nothing prevents one, and nothing snaps the page. The code only reads
 how far the page has scrolled. It is the same pattern as the approved product
 scenes (`ScrollStage`, `ProductHero`).
 
-Shortcuts, for when scrolling is not what the visitor wants:
+Shortcuts:
 
 - **The trail** in the top bar (desktop) or the **Map** sheet (phone) goes to any stop.
 - **Tap or click an island** to walk to it.
 - **Start the journey** on the first stop.
+- **Doors** walk the visitor into their page.
 
-All three are plain links to the stops' anchors, so they work from the keyboard
-and without script. A visitor who does not want the story has **Map**, which
-also lists every page of the site.
+The trail, the map and "Start the journey" are plain links to the stops'
+anchors, so they work from the keyboard and without script. The map also lists
+every page of the site.
 
 ## 4. Architecture
 
@@ -83,7 +82,7 @@ src/app/page.tsx                         server; reads the flag, renders HomeShe
 src/lib/flags.ts                         FLAGS.story
 src/components/story/HomeShell.tsx       client; loads only the shell the flag picks
 src/components/story/story.ts            the seven stops: copy and links. Server-safe.
-src/components/story/StoryShell.tsx      client; state, top bar, caption, controls, keys
+src/components/story/StoryShell.tsx      client; scroll, top bar, headings, labels and bubbles, walk-ins
 src/components/story/StoryStage.tsx      client; canvas host, lazy-loads the world, pointer input
 src/components/story/StoryPoster.tsx     server-safe inline SVG of the island chain
 src/components/story/StoryMap.tsx        client; the Map sheet (<dialog>)
@@ -101,9 +100,9 @@ figure and the camera to match, a little behind the scroll so that the steps
 of a wheel become a walk. React re-renders only when the nearest stop changes,
 to move the trail's marker.
 
-`StoryShell` also measures what each caption covers and tells the scene, so
-each island is framed in the part of the canvas its caption leaves free:
-beside it on a wide screen, above it on a phone.
+`StoryShell` also measures what each stop's heading covers and tells the
+scene, so each island is framed in the part of the canvas the heading leaves
+free, and hands the scene the labels to pin over objects.
 
 The world has no knowledge of React and React has no knowledge of three.js, so
 either side can be replaced. Only the three files under `world/` import
@@ -138,19 +137,14 @@ Designed at 375 px first.
 
 | Width | Layout |
 |---|---|
-| Below 1024 px | The caption is a full-width sheet docked at the foot of the screen; the scene has everything above it. Every caption is the height of the tallest, so the sheet does not jump between stops: about 350 px at 375 px wide, which leaves the scene 260 px on a 667 px phone and 400 px on an 812 px one. |
-| 1024 px and up | The scene fills the screen under the bar. The caption is a 500 px card at the bottom left and the island is framed in the space to its right. The trail is in the top bar. |
-| Landscape phone, short screens | The caption is a column down the left. It is taller than the screen there, so the captions scroll past instead of stacking. |
-| 400% zoom (320 by 256) | No stacking and nothing pinned over the text: a plain long page with the scene behind it. |
+| Below 1024 px | The scene fills the screen under the bar. The heading is centred over the sky; labels sit on the objects and step over one another where they would collide. Bubbles open away from the screen's edges. |
+| 1024 px and up | The same, with a larger heading, and the trail in the top bar. |
+| Landscape phone, short screens | A smaller heading, so the island keeps most of the height. |
+| 400% zoom (320 by 256) | Nothing pinned: a plain long page, every sentence visible. |
 
-Stacking is switched on only once the captions have been measured and the
-tallest leaves at least 18% of the stage clear. Otherwise the sections stay in
-plain flow. One screen is measured in `svh`, so the path does not stretch as a
-phone's address bar slides away.
-
-The canvas is sized by a `ResizeObserver` on its own box, not the window.
-Pixel density is capped at 2. Tags over the scene step over one another
-instead of colliding.
+One screen is measured in `svh`, so the path does not stretch as a phone's
+address bar slides away. The canvas is sized by a `ResizeObserver` on its own
+box, not the window. Pixel density is capped at 2.
 
 ## 6. Fallbacks
 
@@ -243,12 +237,12 @@ Neither is in this repository.
 Budget from CLAUDE.md: homepage transfer 900 KB or less, 25 requests or fewer,
 LCP 2.0 s, CLS 0.05.
 
-- The LCP element is the caption heading, which is text in the server HTML.
+- The LCP element is the first stop's heading or line, which is text in the server HTML.
   The canvas is not an LCP candidate and cannot delay it.
 - The layout is final before first paint. The canvas and the illustration
   share one box, so swapping them moves nothing.
 - three.js is fetched after hydration and never blocks interaction with the
-  caption or controls.
+  headings or labels.
 
 Measured on the production build of this branch (`next build`, `next start`,
 gzip, 375 px viewport, 2026-11-27):
@@ -261,7 +255,7 @@ gzip, 375 px viewport, 2026-11-27):
 | of which fonts | — | 93 KB |
 | First-load JavaScript for `/` (before three.js) | — | 108 KB, down from 138 KB before the shells were split |
 | CLS | 0.05 or less | 0 |
-| LCP element | — | the caption text (server HTML) |
+| LCP element | — | the first stop's text (server HTML) |
 
 three.js does not reach any other route, and its named imports do tree-shake:
 what is left is the renderer and its shaders, which is the floor.
@@ -383,3 +377,78 @@ focus moving to a stop's heading, focus bringing a covered stop into place,
 captions growing and shrinking after load, the end of the page, and reduced
 motion. Not checked: a real touch device, where scroll momentum and the address
 bar behave differently from an emulated one; a screen reader; Lighthouse.
+
+## 14. Interactive scene, no caption card (2026-12-01)
+
+Asked for after the scroll demo: remove the caption card, make the scene itself
+the interface, slow the walk when scrolling fast, and let a door walk the visitor
+into its page.
+
+What the visitor sees now:
+
+- The scene fills the screen under the bar. Each stop's heading, and on some
+  stops one short line, float over the sky. No box.
+- Labels are pinned to objects: Air, Droi and Tech; the three buildings; the
+  three pavilions; the pillars and the Switch screen; the doors; the gate and
+  the sign. Hover, focus or tap one and a bubble opens with its sentence and,
+  where there is one, a link. The object gets a pale ring; on the name island,
+  the monument swells.
+- Doors, the gate, and the links in the bubbles walk in: the figure crosses to
+  the object and goes in, the camera follows, the screen fades, and the page
+  opens. About 1.2 seconds. Back returns to the same island.
+
+| Object | Opens | Walks into |
+|---|---|---|
+| Air, Droi, Tech | The meaning | — |
+| Engineering, AirMate, Shared Services | What the team does | `/what-we-do/` |
+| PolyPlan, AirTouch, AirTouch Beam pavilions | The product's descriptor | its project page |
+| Values pillars, Switch screen | The values; the championship | `/careers/` |
+| Two doors | — (the label is the link) | `/careers/open-positions/` |
+| Summit gate | — (the label is the link) | `/careers/open-positions/` |
+| Summit sign | How to get in touch | email, or `/get-in-touch/` |
+
+The walk. The figure now has a pace: it walks at about 1.7 seconds a bridge,
+and runs, leaning in, when the page has been scrolled more than a stop ahead.
+A fling down most of the page is a cut rather than a long run. Before, it
+followed the scroll at any speed, which is what looked wrong when scrolling
+fast.
+
+How the rules are kept. Every word is still in the server HTML. Until the page
+has hydrated, without JavaScript, and at 400% zoom it is a plain long page with
+every sentence visible. Once ready, bubbles are content behind a hover, focus or
+tap, which is what was asked for; the sentence is also the label's accessible
+description, so a screen reader reads it with the label. The labels are moved
+with transforms only, so nothing on the page shifts when they land. Under
+reduced motion there is no walk-in: a door opens its page at once.
+
+The accessibility agent reviewed this version. Applied from it:
+
+- Bubbles are disclosures: a hover previews one, but focus alone does not open
+  it; Enter, Space or a tap does, and Escape puts away either. Leaving a label
+  by keyboard closes its bubble.
+- A shut bubble is clipped, not hidden, so its sentence stays in the page and a
+  screen reader reads it after its label in browse mode. Its links are hidden
+  until it opens.
+- A label whose object is out of view is clipped rather than hidden, so it can
+  still take focus, which brings its stop into place. Headings reached by a
+  screen reader do the same.
+- During a walk in, focus rests on the page and a status line says what is
+  opening; if the next page does not arrive in four seconds, this one comes
+  back. Under reduced motion the page opens at once.
+- Any window where a stop's heading would leave its island less than 160 px
+  falls back to the plain page, not only 400% zoom.
+- Bubbles are placed by their measured width, so none crosses the screen's
+  edge.
+- Without JavaScript, labels are plain text, not buttons that do nothing.
+- The heading sits on a wash of the ground colour that fades into the sky, so
+  its contrast does not depend on what cloud is behind it.
+
+Checked in the browser at 1440 by 900 and 375 by 812: hover and tap bubbles on
+the name, team, work and roles islands; walking in through a building to
+`/what-we-do/` and through a door to `/careers/open-positions/`; Back to the
+island; reduced motion going straight to a project page; Tab from the start
+link through the labels, each stop coming into place; the plain page at 320 by
+256; keyboard open and Escape on a label; a bubble near the edge at 375 px
+staying on screen; a walk in started from the keyboard moving focus and
+announcing; 375 by 560 and 375 by 667 staying pinned. Not checked: a real
+phone, a screen reader, Lighthouse.

@@ -1,26 +1,34 @@
 'use client';
 
 import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent, type Ref } from 'react';
-import { STORY } from './story';
 import { StoryPoster } from './StoryPoster';
-import type { Inset, World } from './world/createWorld';
+import type { Inset, SpotElement, World } from './world/createWorld';
 
-/** What the shell tells the scene as the page scrolls. */
+/** What the shell tells the scene, and asks of it. */
 export interface StageHandle {
   /** Where the figure should be along the path, in stops (2.5 is mid-bridge). */
-  setProgress(at: number): void;
-  /** How much of the stage each stop's caption covers. */
+  setProgress(at: number, cut?: boolean): void;
+  /** How much of the stage each stop's heading covers. */
   setInsets(insets: readonly Inset[]): void;
+  /** The labels to pin over the islands' objects. */
+  setSpots(spots: readonly SpotElement[]): void;
+  /** Ring the object under the visitor's pointer or focus; null clears it. */
+  setHot(stop: number, id: string | null): void;
+  /**
+   * Walk the figure into an object. Settles when the page can change, or at
+   * once where there is no scene to walk in.
+   */
+  enter(stop: number, id: string): Promise<void>;
 }
 
 interface StoryStageProps {
   ref?: Ref<StageHandle>;
   /** The nearest stop: where the illustration's figure stands. */
   index: number;
+  /** The figure is nearest a different island. */
+  onNear: (stop: number) => void;
   /** The visitor tapped or clicked an island. */
   onPick: (stop: number) => void;
-  /** Which of Air, Droi, Tech the scene is lighting: 0..2, or -1. */
-  onHot: (part: number) => void;
 }
 
 /** A press that moves less than this, and is this short, is a tap. */
@@ -34,39 +42,56 @@ const TAP_MS = 600;
  * fetches the three.js world in its own chunk and, on its first frame, swaps
  * the canvas in. If WebGL is unavailable the illustration simply stays, and
  * if the context is lost it comes back until the browser restores it. The
- * story itself is the page's text, which scrolls over this box either way.
+ * story's text and controls are the page's own, over this box, either way.
+ *
+ * Until the world has loaded, and wherever it cannot, this box still reports
+ * the nearest stop from the scroll position, so the page works the same.
  *
  * This box never listens for the wheel or for a drag. It only reports a tap
  * on an island; vertical touches are left to the browser
  * (`touch-action: pan-y`), so the page scrolls straight through it.
  */
-export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
+export function StoryStage({ ref, index, onPick, onNear }: StoryStageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const tagLayer = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
   const [live, setLive] = useState(false);
 
   // The world arrives late, so what the shell has said so far is kept for it.
   const progress = useRef(0);
   const insets = useRef<readonly Inset[]>([]);
+  const spots = useRef<readonly SpotElement[]>([]);
   const nearest = useRef(index);
-  const hotRef = useRef(onHot);
+  const nearRef = useRef(onNear);
   useEffect(() => {
     nearest.current = index;
-    hotRef.current = onHot;
-  }, [index, onHot]);
+    nearRef.current = onNear;
+  }, [index, onNear]);
 
   useImperativeHandle(
     ref,
     () => ({
-      setProgress(at) {
+      setProgress(at, cut) {
         progress.current = at;
-        world.current?.setProgress(at);
+        world.current?.setProgress(at, cut);
+        // Without a scene, the scroll alone says which stop is nearest. After
+        // a jump, say so at once rather than on the scene's next frame, so a
+        // stop reached by Tab is on show as focus lands in it.
+        if (!world.current || cut) nearRef.current(Math.round(at));
       },
       setInsets(next) {
         insets.current = next;
         world.current?.setInsets(next);
+      },
+      setSpots(next) {
+        spots.current = next;
+        world.current?.setSpots(next);
+      },
+      setHot(stop, id) {
+        world.current?.setHot(stop, id);
+      },
+      enter(stop, id) {
+        return world.current ? world.current.enter(stop, id) : Promise.resolve();
       },
     }),
     [],
@@ -75,8 +100,7 @@ export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
   useEffect(() => {
     const el = box.current;
     const cv = canvas.current;
-    const layer = tagLayer.current;
-    if (!el || !cv || !layer) return;
+    if (!el || !cv) return;
 
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
     const osDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -104,12 +128,10 @@ export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
         if (cancelled) return;
         w = createWorld({
           canvas: cv,
-          tagLayer: layer,
-          tags: STORY.map((s) => s.tags),
           start: progress.current,
           reduce: calm.matches,
           dark: isDark(),
-          onHot: (part) => hotRef.current(part),
+          onNear: (stop) => nearRef.current(stop),
           onReady: () => {
             if (!cancelled) setLive(true);
           },
@@ -118,11 +140,12 @@ export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
           },
         });
         world.current = w;
-        w.setInsets(insets.current);
         syncActive();
         syncSize();
+        w.setInsets(insets.current);
+        w.setSpots(spots.current);
         // The visitor may have scrolled on while the chunk loaded.
-        w.setProgress(progress.current);
+        w.setProgress(progress.current, true);
       } catch {
         // No WebGL, or the chunk failed to load: the illustration stays.
         w = null;
@@ -186,7 +209,7 @@ export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
     if (!p || p.id !== e.pointerId) return;
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) >= TAP_PX || e.timeStamp - p.t >= TAP_MS) return;
     const stop = stopUnder(e);
-    if (stop >= 0) onPick(stop);
+    if (stop >= 0 && stop !== nearest.current) onPick(stop);
   };
 
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -209,7 +232,6 @@ export function StoryStage({ ref, index, onPick, onHot }: StoryStageProps) {
     >
       <StoryPoster at={index} />
       <canvas ref={canvas} className="story-canvas" aria-hidden="true" />
-      <div ref={tagLayer} className="story-tags" aria-hidden="true" />
     </div>
   );
 }
