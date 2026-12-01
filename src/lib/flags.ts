@@ -38,7 +38,36 @@ function anniversaryEnabled(): boolean {
   return true;
 }
 
+/**
+ * STORY_PREVIEW is a link on the homepage's top bar to the story-mode homepage
+ * under review (branch feat/story-mode-home), so reviewers can open it from the
+ * hosted site. DELIBERATELY TEMPORARY: it goes when that branch is merged or
+ * dropped.
+ *
+ *   - Unset: links to the branch's Vercel preview URL below.
+ *   - NEXT_PUBLIC_STORY_PREVIEW_URL=https://…: links there instead. Use this
+ *     for a Vercel shareable link (one carrying `?_vercel_share=`), which lets
+ *     someone without a Vercel login past the preview's Vercel Authentication.
+ *   - NEXT_PUBLIC_STORY_PREVIEW_URL=0: no link.
+ *
+ * Read at build time, so a change needs a redeploy.
+ */
+const STORY_PREVIEW_DEFAULT = 'https://airdroitech-web-git-feat-story-mode-home-jonjui02s-projects.vercel.app/';
+
+function storyPreviewUrl(): string | null {
+  const set = process.env.NEXT_PUBLIC_STORY_PREVIEW_URL?.trim();
+  if (!set) return STORY_PREVIEW_DEFAULT;
+  if (set === '0') return null;
+  // Only a full https address: anything else would be a broken link.
+  try {
+    return new URL(set).protocol === 'https:' ? set : null;
+  } catch {
+    return null;
+  }
+}
+
 export const FLAGS = {
   proofNumbers: process.env.NEXT_PUBLIC_FLAG_PROOF_NUMBERS === '1',
   anniversary: anniversaryEnabled(),
+  storyPreviewUrl: storyPreviewUrl(),
 } as const;
