@@ -142,6 +142,10 @@ keeps the wordmark's faint cool cast — `#F5F6F7` `#E9EBEC` `#D6D9DB` `#B9BDC0`
 - Brand grey as body copy — use `#424547`.
 - Introduce a fifth hue. Semantic red and amber are the only non-brand colours
   and they are state, not accent.
+  - Exception, owner decision 2026-12-01: two product screenshots as textures
+    in the story scene (the PolyPlan laptop screen and the AirTouch console
+    screen, Work island only, shown unlit and untinted). Images, not tokens:
+    no colour from them enters the palette, a token or the brand check.
 - Stack all three greens inside one card. They read as a gradient fault, not a
   hierarchy.
 

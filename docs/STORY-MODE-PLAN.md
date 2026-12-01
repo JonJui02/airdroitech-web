@@ -263,6 +263,19 @@ what is left is the renderer and its shaders, which is the floor.
 The dial console is no longer sent when story mode is on. `HomeShell` loads
 each shell as its own chunk (story 7 KB, dial 15 KB, gzip).
 
+Measured again on 2026-12-01 with the product models in (production build,
+1024 px window): 21 requests and about 382 KB at load, unchanged, because the
+two screen images are not fetched at load. Walking to within a stop of the
+Work island fetches them: 2 more requests and about 118 KB (61 KB and 57 KB on
+disk), so 23 requests and about 500 KB.
+
+Found in the same check, and not fixed: once the page is pinned, Next.js
+prefetches the pages the labels link to, about 15 small requests and 47 KB
+after load. The 21 above does not count them. With them the homepage makes
+about 38 requests, over the budget of 25, at about 550 KB, under the budget of
+900 KB. The links were there before the models; turning prefetch off on the
+story's links would bring the count back to 23.
+
 Not measured: frame rate, LCP time and INP on real phones, and Lighthouse. The
 browser pane used for checking throttles animation to about two frames a
 second, so its timings mean nothing. Both are needed before merge.
@@ -493,10 +506,30 @@ Checked pinned and locked, with no sideways overflow, at 320 by 460, 360 by
 side at 568 by 320, 667 by 375 and 844 by 390. Only a window too small to hold
 a stop at all (400% zoom) still gets the plain long page.
 
-**The three product models are a design, not built.** A separate preview
-shows a laptop running PolyPlan, the AirTouch console and the Beam unit, with
-a choice between real product screens and brand colours only. It waits for
-approval; the island still has the drafting table, the house and the puck.
+**The three product models are built (approved 2026-12-01, "real screens").**
+The Work island now holds a laptop running PolyPlan, the AirTouch console on a
+wall panel and the Beam unit, in place of the drafting table, the house and
+the puck. Pressing one walks the figure up to it, the camera closes in on the
+product, and its page opens; the figure stays in view beside it, since there
+is no door to go through. Back walks out the same way.
+
+- The laptop's and the console's screens are two product screenshots,
+  `public/story/polyplan-screen.jpg` and `public/story/airtouch-screen.jpg`,
+  cropped from images the Projects page already ships. They are the scene's
+  only textures. The brand agent allowed them as an owner-approved exception
+  (recorded in `docs/BRAND.md`): shown unlit and untinted, on this island
+  only, and no colour from them becomes a token.
+- The Beam's light and the console's status light are teal-300. The approved
+  preview showed them blue; the brand agent vetoed blue as a colour in code,
+  and nothing was added to the brand check. Blue needs its own explicit owner
+  decision.
+- The two images are fetched only when the figure is within a stop of the
+  Work island, so a visitor who never walks that far does not pay for them.
+  Until an image arrives its screen is a plain pale panel.
+- A link to a stop (`/#stop-work`) now lands on that stop. The stops' ids move
+  from the scenes to the scroll track once the page is pinned, because the
+  browser was scrolling a pinned scene into view and leaving the walk at the
+  start.
 
 The accessibility agent reviewed this version. Applied: the page no longer
 takes focus on load (the skip link stays first); Escape from a link inside a

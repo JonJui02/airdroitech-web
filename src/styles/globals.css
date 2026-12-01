@@ -2125,6 +2125,8 @@ html:has(.story[data-ready]) {
 .story-track > span {
   display: block;
   height: var(--story-screen);
+  /* A link to this stop lands it just under the bar. */
+  scroll-margin-top: var(--story-pin);
 }
 
 /* A new stop's heading settles in: 200 ms, opacity and 8px only. */

@@ -4,7 +4,7 @@ import {
   ConeGeometry,
   CylinderGeometry,
   EdgesGeometry,
-  GridHelper,
+  ExtrudeGeometry,
   Group,
   IcosahedronGeometry,
   LineBasicMaterial,
@@ -13,6 +13,10 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
+  Path,
+  PlaneGeometry,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
   TorusGeometry,
   Vector3,
@@ -75,15 +79,30 @@ export interface SpotAnchor {
   hit: { x: number; z: number; w: number; h: number };
   /** A door leaf on a hinge, if the object has one: it swings open to let the figure in. */
   door?: Group;
+  /**
+   * The figure walks up and stands beside the object instead of going into
+   * it: there is no inside to a laptop.
+   */
+  stay: boolean;
 }
 
 interface SpotOptions {
   /** Where the figure ends its walk in. Default: just past the object's centre. */
   into?: Vector3;
+  /** Where the figure stands before it. Default: 1.2 in front of its centre. */
+  front?: Vector3;
   /** Half the object's width, and its height, where the defaults do not fit. */
   w?: number;
   h?: number;
   door?: Group;
+  stay?: boolean;
+}
+
+/** A product's screen. It is dark until its picture has loaded. */
+export interface Screen {
+  material: MeshBasicMaterial;
+  /** The picture, under /public. */
+  src: string;
 }
 
 export interface Pulse {
@@ -114,6 +133,8 @@ export interface Scenery {
   rings: Ring[];
   /** Where the Beam's rings start, in its island's space. */
   beam: Vector3;
+  /** The laptop's and the console's screens. */
+  screens: Screen[];
 }
 
 export function buildScenery(scene: Scene): Scenery {
@@ -146,11 +167,12 @@ export function buildScenery(scene: Scene): Scenery {
       stop,
       id,
       anchor,
-      front: V(x, 0, z + 1.2),
+      front: options.front ?? V(x, 0, z + 1.2),
       into: options.into ?? V(x, 0, z - 0.3),
       // The label floats a little above the object, so the object ends below it.
       hit: { x, z, w: options.w ?? 1.4, h: options.h ?? Math.max(1, y - 0.5) },
       door: options.door,
+      stay: options.stay === true,
     });
   };
 
@@ -434,38 +456,116 @@ export function buildScenery(scene: Scene): Scenery {
     spot(2, 'shared', g, 4.4, 5.3, -2, { into: V(4.4, 0, -1.6), w: 1.2, h: 4.2 });
   }
 
-  /* ---------------- 3 · Our work: three pavilions ---------------- */
-  const beam = V(4.2, 0.6, -1.4);
+  /* ---------------- 3 · Our work: the three products, as themselves ----------------
+   * A laptop running PolyPlan, the AirTouch console and the Beam (design
+   * approved 2026-12-02). Built from boxes and flat colour like the rest of
+   * the islands. The two screens are the one photographic thing in the world:
+   * real product screens, as product photos are on the project pages. */
+  const beam = V(4.2, 1.5, -1.1);
+  const screens: Screen[] = [];
   {
     const g = island(3);
-    const spots: readonly (readonly [number, number])[] = [
-      [-4.2, -1.4],
-      [0, -2.4],
-      [4.2, -1.4],
-    ];
-    for (const [x, z] of spots) piece(new BoxGeometry(1.9, 0.4, 1.9), INK.white, x, 0.2, z, g);
 
-    // PolyPlan: a drawing on a drafting table.
-    const table = new Group();
-    table.position.set(-4.2, 1.0, -1.4);
-    table.rotation.x = -0.6;
-    g.add(table);
-    piece(new BoxGeometry(1.5, 0.06, 1.1), INK.tealDeep, 0, 0, 0, table);
-    const grid = new GridHelper(1.0, 5, INK.leaf, INK.leaf);
-    grid.position.y = 0.04;
-    table.add(grid);
-    piece(new CylinderGeometry(0.06, 0.06, 0.6, 5), INK.grey, -4.2, 0.55, -1.4, g);
-    spot(3, 'polyplan', g, -4.2, 2.2, -1.4, { w: 1.1 });
+    /** A screen: unlit, so it glows like one, and dark until its picture arrives. */
+    const screen = (parent: Object3D, w: number, h: number, x: number, y: number, z: number, src: string) => {
+      // Outside the fog as well as the light: the picture's colours are the
+      // product's own and are not to be shifted (brand ruling, 2026-12-02).
+      const material = new MeshBasicMaterial({ color: INK.hair, fog: false });
+      const mesh = new Mesh(new PlaneGeometry(w, h), material);
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+      screens.push({ material, src });
+    };
 
-    // AirTouch: a house.
-    piece(new BoxGeometry(1.1, 0.8, 0.9), INK.white, 0, 0.8, -2.4, g);
-    piece(new ConeGeometry(0.9, 0.6, 4), INK.teal, 0, 1.5, -2.4, g).rotation.y = Math.PI / 4;
-    spot(3, 'airtouch', g, 0, 2.5, -2.4, { w: 1.1 });
+    /** A square with rounded corners, as an outline to extrude or fill. */
+    const rounded = (size: number, r: number) => {
+      const shape = new Shape();
+      const h = size / 2;
+      shape.moveTo(-h + r, -h);
+      shape.lineTo(h - r, -h);
+      shape.quadraticCurveTo(h, -h, h, -h + r);
+      shape.lineTo(h, h - r);
+      shape.quadraticCurveTo(h, h, h - r, h);
+      shape.lineTo(-h + r, h);
+      shape.quadraticCurveTo(-h, h, -h, h - r);
+      shape.lineTo(-h, -h + r);
+      shape.quadraticCurveTo(-h, -h, -h + r, -h);
+      return shape;
+    };
+    const slab = (size: number, r: number, depth: number) => {
+      const geo = new ExtrudeGeometry(rounded(size, r), { depth, bevelEnabled: false, curveSegments: 3 });
+      geo.translate(0, 0, -depth / 2);
+      return geo;
+    };
 
-    // AirTouch Beam: a puck sending rings up to a wall unit.
-    piece(new CylinderGeometry(0.28, 0.28, 0.14, 14), INK.white, 4.2, 0.47, -1.4, g);
-    piece(new BoxGeometry(1.6, 2.2, 0.12), INK.leaf, 4.2, 1.5, -2.25, g);
-    piece(new BoxGeometry(1.1, 0.34, 0.32), INK.white, 4.2, 2.15, -2.05, g);
+    // PolyPlan: an open laptop, turned a little towards the path.
+    piece(new BoxGeometry(2.7, 0.4, 2.3), INK.white, -4.2, 0.2, -1.4, g);
+    const laptop = new Group();
+    laptop.position.set(-4.2, 0.4, -1.4);
+    laptop.rotation.y = 0.22;
+    g.add(laptop);
+    piece(new BoxGeometry(2.3, 0.09, 1.55), INK.silver, 0, 0.045, 0.12, laptop);
+    piece(new BoxGeometry(1.95, 0.02, 0.74), INK.grey, 0, 0.1, -0.06, laptop, false);
+    piece(new BoxGeometry(0.74, 0.02, 0.38), INK.stone, 0, 0.1, 0.64, laptop, false);
+    const lid = new Group();
+    lid.position.set(0, 0.09, -0.64);
+    lid.rotation.x = -0.26;
+    laptop.add(lid);
+    piece(new BoxGeometry(2.3, 1.53, 0.06), INK.silver, 0, 0.765, 0, lid);
+    piece(new BoxGeometry(2.17, 1.4, 0.02), INK.hair, 0, 0.765, 0.035, lid, false);
+    screen(lid, 2.04, 1.31, 0, 0.765, 0.048, '/story/polyplan-screen.jpg');
+    spot(3, 'polyplan', g, -4.2, 2.6, -1.7, {
+      front: V(-4.2, 0, 0.5),
+      into: V(-5.75, 0, -0.05),
+      w: 1.4,
+      h: 2.1,
+      stay: true,
+    });
+
+    // AirTouch: the white console, on a wall panel.
+    piece(new BoxGeometry(2.7, 0.4, 1.7), INK.white, 0, 0.2, -2.4, g);
+    piece(new BoxGeometry(2.6, 2.3, 0.12), INK.leaf, 0, 1.55, -2.85, g);
+    const consoleUnit = new Group();
+    consoleUnit.position.set(0, 1.62, -2.73);
+    g.add(consoleUnit);
+    piece(new BoxGeometry(2.12, 1.5, 0.1), INK.white, 0, 0, 0, consoleUnit);
+    piece(new BoxGeometry(1.83, 1.18, 0.02), INK.hair, 0, -0.02, 0.055, consoleUnit, false);
+    piece(new CircleGeometry(0.035, 10), INK.hair, 0, 0.66, 0.052, consoleUnit, false);
+    screen(consoleUnit, 1.75, 1.1, 0, -0.02, 0.068, '/story/airtouch-screen.jpg');
+    const led = new Mesh(new CircleGeometry(0.03, 10), new MeshBasicMaterial({ color: INK.glow }));
+    led.position.set(0.94, -0.66, 0.052);
+    consoleUnit.add(led);
+    spot(3, 'airtouch', g, 0, 3.15, -2.8, {
+      front: V(0, 0, -0.7),
+      into: V(-1.75, 0, -1.3),
+      w: 1.4,
+      h: 2.8,
+      stay: true,
+    });
+
+    // AirTouch Beam: the rounded white unit with its dark band, leaning on a
+    // foot, sending rings up to the wall unit behind it.
+    piece(new BoxGeometry(2.5, 0.4, 2.1), INK.white, 4.2, 0.2, -1.4, g);
+    piece(new BoxGeometry(2.3, 2.2, 0.12), INK.leaf, 4.2, 1.5, -2.3, g);
+    piece(new BoxGeometry(1.4, 0.4, 0.32), INK.white, 4.2, 2.2, -2.1, g);
+    piece(new BoxGeometry(1.2, 0.05, 0.28), INK.stone, 4.2, 2.02, -2.08, g, false);
+    piece(new BoxGeometry(0.46, 0.5, 0.3), INK.stone, 4.2, 0.65, -1.3, g);
+    const unit = new Group();
+    unit.position.set(4.2, 1.5, -1.2);
+    unit.rotation.x = -0.22;
+    g.add(unit);
+    piece(slab(1.36, 0.28, 0.2), INK.hair, 0, 0, -0.1, unit);
+    piece(slab(1.3, 0.26, 0.16), INK.white, 0, 0, 0.06, unit);
+    piece(new CircleGeometry(0.14, 14), INK.hair, 0.4, 0.4, 0.145, unit, false);
+    // The lit square: an outline, so the white face shows through its middle.
+    // Teal-300, like the console's status light, not the product's blue: a
+    // colour written in code is a token, whatever it copies (brand ruling,
+    // 2026-12-02).
+    const outline = new Shape(rounded(0.4, 0.07).getPoints(4));
+    outline.holes.push(new Path(rounded(0.31, 0.05).getPoints(4)));
+    const lit = new Mesh(new ShapeGeometry(outline), new MeshBasicMaterial({ color: INK.glow }));
+    lit.position.set(0, -0.02, 0.146);
+    unit.add(lit);
     for (let r = 0; r < 3; r++) {
       const material = new MeshLambertMaterial({ color: INK.teal, transparent: true });
       const mesh = new Mesh(new TorusGeometry(0.3, 0.03, 6, 24), material);
@@ -473,7 +573,13 @@ export function buildScenery(scene: Scene): Scenery {
       g.add(mesh);
       rings.push({ mesh, material, t: r / 3 });
     }
-    spot(3, 'beam', g, 4.2, 3.2, -2.0, { w: 1.1 });
+    spot(3, 'beam', g, 4.2, 3.1, -2.0, {
+      front: V(4.2, 0, 0.4),
+      into: V(2.65, 0, -0.15),
+      w: 1.3,
+      h: 2.7,
+      stay: true,
+    });
   }
 
   /* ---------------- 4 · Life here: values and the Switch ---------------- */
@@ -550,5 +656,6 @@ export function buildScenery(scene: Scene): Scenery {
     pulses,
     rings,
     beam,
+    screens,
   };
 }

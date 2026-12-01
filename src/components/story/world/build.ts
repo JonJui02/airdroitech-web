@@ -34,6 +34,7 @@ export const INK = {
   soil: '#235e42', // teal-700
   rock: '#1a452f', // teal-800
   stone: '#e9ebec', // grey-100
+  silver: '#b9bdc0', // grey-300: the laptop
   white: '#fcfef9',
   leaf: '#d7ebe1', // teal-100
   teal: '#2f7f59', // teal-600

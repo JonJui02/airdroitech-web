@@ -659,7 +659,14 @@ export function StoryShell() {
           {STORY.map((s, i) => {
             const Heading = i === 0 ? 'h1' : 'h2';
             return (
-              <li key={s.key} id={stopId(s)} className="story-scene" data-current={i === index ? '' : undefined}>
+              <li
+                key={s.key}
+                // The stop's anchor, while the page is a plain one. Once it is
+                // pinned, the anchor moves to the stop's stretch of scroll.
+                id={ready ? undefined : stopId(s)}
+                className="story-scene"
+                data-current={i === index ? '' : undefined}
+              >
                 <div className="story-hud">
                   <p className="story-eyebrow">{s.eyebrow}</p>
                   {/* Focusable from script only: a link to this stop lands here. */}
@@ -786,10 +793,12 @@ export function StoryShell() {
           {status}
         </p>
 
-        {/* Seven screens of scroll: the length of the walk. */}
+        {/* Seven screens of scroll: the length of the walk. Each stretch
+            carries its stop's anchor, so a link to #stop-… from anywhere, the
+            browser's own or the router's, scrolls to the right place. */}
         <div ref={track} className="story-track" aria-hidden="true">
           {STORY.map((s) => (
-            <span key={s.key} />
+            <span key={s.key} id={ready ? stopId(s) : undefined} />
           ))}
         </div>
 

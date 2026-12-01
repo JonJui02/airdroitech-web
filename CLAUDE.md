@@ -153,8 +153,11 @@ its page at once with no walk in, no fade and no walk out; three.js loads in its
 own chunks after first paint, the loop slows to 30 frames a second (20 on phones)
 when nothing is travelling, stops when the tab is hidden or the canvas is off
 screen, is capped at 2x pixel density, and steps down to stills on a device that
-cannot keep up; brand tokens only and no lime in the scene. Do not remove a
-safeguard, do not add autoplay or scroll snapping, and do not put the scene on
+cannot keep up; brand tokens only and no lime in the scene, the one exception
+being two product screenshots shown as the laptop's and the console's screens on
+the Work island (owner decision 2026-12-01; images, not tokens; fetched only when
+the figure is within a stop of that island). Do not remove a safeguard, do not
+add autoplay or scroll snapping, do not add textures, and do not put the scene on
 other pages without asking.
 
 ### 4. Every URL stays byte-identical

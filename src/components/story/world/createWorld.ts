@@ -214,6 +214,8 @@ interface Script {
   ox: number;
   oy: number;
   door: Group | undefined;
+  /** The figure stands beside the object, in view, instead of going inside. */
+  stay: boolean;
   settle: (() => void) | null;
 }
 
@@ -373,6 +375,8 @@ export function createWorld(options: WorldOptions): World {
   let spotsStale = true;
   /** Labels must be measured again before they are placed. */
   let spotsUnmeasured = true;
+  /** The product screens' pictures have been asked for. */
+  let screensAsked = false;
   /** Disposed: nothing runs again. */
   let dead = false;
   /** Context lost: paused until the browser hands it back. */
@@ -386,6 +390,30 @@ export function createWorld(options: WorldOptions): World {
   const tmp3 = new Vector3();
 
   const still = () => reduce || tier === 2;
+
+  /**
+   * Fetches the product screens' pictures, once, when the figure is a stop
+   * away from them: a visitor who never gets that far never pays for them.
+   */
+  function loadScreens() {
+    if (screensAsked) return;
+    screensAsked = true;
+    for (const s of set.screens) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (dead) return;
+        const map = new Texture(img);
+        map.colorSpace = SRGBColorSpace;
+        map.needsUpdate = true;
+        s.material.map = map;
+        s.material.color.set('#ffffff');
+        s.material.needsUpdate = true;
+        if (still() || !raf) draw();
+      };
+      img.src = s.src;
+    }
+  }
 
   const insetAt = (i: number) => insets[i] ?? NO_INSET;
 
@@ -524,6 +552,7 @@ export function createWorld(options: WorldOptions): World {
     // Nearest island, and standing on it.
     const near = Math.round(at);
     const settled = !script && Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
+    if (near >= 2) loadScreens();
     if (near !== cur) {
       cur = near;
       spotsStale = true;
@@ -563,9 +592,10 @@ export function createWorld(options: WorldOptions): World {
     }
     for (const r of set.rings) {
       r.t = (r.t + drift * 0.45) % 1;
-      r.mesh.position.set(set.beam.x, set.beam.y + r.t * 1.4, set.beam.z - r.t * 0.6);
-      r.mesh.rotation.x = Math.PI / 2 - r.t * 0.6;
-      r.mesh.scale.setScalar(1 + r.t * 1.6);
+      // From the Beam's face, up and back to the wall unit, leaning as they go.
+      r.mesh.position.set(set.beam.x, set.beam.y + r.t * 0.75, set.beam.z - r.t * 0.95);
+      r.mesh.rotation.x = -0.22 - r.t * 0.5;
+      r.mesh.scale.setScalar(0.9 + r.t * 1.4);
       r.material.opacity = still() ? 0.8 : 1 - r.t;
     }
 
@@ -644,7 +674,7 @@ export function createWorld(options: WorldOptions): World {
     face(moving || !sc.out ? yaw : 0, dt);
     // Going in, the figure is gone once it is inside; coming out, it appears
     // as it crosses the threshold.
-    hero.root.visible = sc.out ? t > sc.d1 * 0.15 : t < total;
+    hero.root.visible = sc.stay || (sc.out ? t > sc.d1 * 0.15 : t < total);
 
     if (sc.door) {
       const open = sc.out
@@ -996,6 +1026,7 @@ export function createWorld(options: WorldOptions): World {
           ox: offsetX,
           oy: offsetY,
           door: anchor.door,
+          stay: anchor.stay,
           settle,
         };
         spotsStale = true;
@@ -1018,7 +1049,7 @@ export function createWorld(options: WorldOptions): World {
       const inset = insetAt(stop);
       const home = pickAt(poses, stop);
       if (anchor.door) anchor.door.rotation.y = DOOR_OPEN;
-      set.hero.root.visible = false;
+      set.hero.root.visible = anchor.stay;
       return new Promise<void>((settle) => {
         script = {
           out: true,
@@ -1034,6 +1065,7 @@ export function createWorld(options: WorldOptions): World {
           ox: inset.left / 2,
           oy: (inset.bottom - inset.top) / 2,
           door: anchor.door,
+          stay: anchor.stay,
           settle,
         };
         spotsStale = true;
