@@ -32,8 +32,9 @@ import { SITES, STANDS, buildScenery, islandRadius } from './scenery';
  *   and its floating tags are aria-hidden.
  * - Stills: under reduced motion, or on a device that cannot keep up, nothing
  *   walks, flies, spins or drifts. One frame is drawn per change.
- * - Nothing moves the story on its own. This module only ever goes where
- *   `goTo` sends it.
+ * - Nothing moves the story on its own. The figure stands where `setProgress`
+ *   puts it, and the page takes that from its own scroll position. The wheel
+ *   and the touch are the browser's: nothing here listens for them.
  * - The loop stops when the tab is hidden or the canvas is off screen, slows to
  *   30 frames a second (20 on phones) while nothing is travelling, redraws the
  *   shadow map only while something travels, and is capped at 2x pixel density.
@@ -47,13 +48,10 @@ export interface WorldOptions {
   tagLayer: HTMLElement;
   /** Tag text per stop, in the order scenery.ts anchors them. */
   tags: readonly (readonly string[])[];
+  /** Where the figure starts along the path, in stops (0 is the first island). */
   start: number;
   reduce: boolean;
   dark: boolean;
-  /** True when the caption sits over the canvas, so the island frames to one side. */
-  overlay: () => boolean;
-  /** The figure has reached a stop and the camera has settled. */
-  onArrive?: (stop: number) => void;
   /** Which of Air, Droi, Tech is lit: 0..2, or -1 for none. */
   onHot?: (part: number) => void;
   /** The first frame is on the canvas. */
@@ -66,8 +64,20 @@ export interface WorldOptions {
   onLost?: () => void;
 }
 
+/** How much of the canvas a stop's caption covers, in CSS pixels. */
+export interface Inset {
+  left: number;
+  bottom: number;
+}
+
 export interface World {
-  goTo(stop: number): void;
+  /**
+   * Where the figure should be along the path, in stops: 2 is the third
+   * island, 2.5 is half-way across the bridge after it.
+   */
+  setProgress(at: number): void;
+  /** The caption's cover at each stop, so each island is framed clear of it. */
+  setInsets(insets: readonly Inset[]): void;
   setDark(dark: boolean): void;
   setReduce(reduce: boolean): void;
   /** Canvas box, in CSS pixels. */
@@ -93,6 +103,10 @@ const SHOTS: readonly { off: Vector3; look: Vector3 }[] = [
   // The summit: far enough back, and aimed high enough, to hold the sun.
   { off: V(-10, 7, 15), look: V(4, 3.7, -6) },
 ];
+
+/** How far the legs swing per stop walked, in radians: about three strides a bridge. */
+const STRIDE = 18;
+const NO_INSET: Inset = { left: 0, bottom: 0 };
 
 /** Seconds each of Air, Droi, Tech stays lit. */
 const HOT_S = 2.4;
@@ -217,11 +231,27 @@ export function createWorld(options: WorldOptions): World {
 
   let width = 1;
   let height = 1;
-  let cur = Math.max(0, Math.min(last, options.start));
-  let at = cur; // the figure's place along the path, in stops
-  let walk: { from: number; to: number; t0: number; dur: number } | null = null;
-  let fly: { fp: Vector3; fl: Vector3; tp: Vector3; tl: Vector3; t0: number; dur: number } | null = null;
-  let arrived = true;
+  /** Where the page's scroll says the figure should be, in stops. */
+  let target = Math.max(0, Math.min(last, options.start));
+  /** Where the figure is: `target`, followed a little behind. */
+  let at = target;
+  /** The nearest stop, and whether the figure is standing on it. */
+  let cur = Math.round(at);
+  let arrived = false;
+  /** The figure moved this frame. */
+  let shifting = false;
+  /** It has walked at all: a page that loads at the last stop gets no leaf burst. */
+  let travelled = false;
+  /** 0 standing, 1 in full stride: eased, so the legs settle instead of snapping. */
+  let gait = 0;
+  let phase = 0;
+  let insets: readonly Inset[] = [];
+  /** The camera at each stop, worked out by `reframe`. */
+  const poses = SITES.map(() => ({ pos: new Vector3(), look: new Vector3() }));
+  /** How far the picture is slid to clear the caption, and whether to set it again. */
+  let offsetX = 0;
+  let offsetY = 0;
+  let viewStale = true;
   let clock = 0;
   let yaw = 0;
   let hot = -1;
@@ -252,42 +282,38 @@ export function createWorld(options: WorldOptions): World {
 
   const still = () => reduce || tier === 2;
 
-  function pose(i: number) {
-    const shot = pickAt(SHOTS, i);
-    const site = pickAt(SITES, i);
-    const a = camera.aspect;
-    // Pull back on narrow canvases so the whole island stays in frame.
-    let far = a < 1 ? 1 + (1 - a) * 1.1 : 1;
-    far *= a < 1.5 ? 1.3 : 1.15;
-    // With the caption over the canvas, frame the island up and to the right
-    // of it.
-    const shift = options.overlay() ? V(-3.4, -1.6, 0) : V(0, 0, 0);
-    return {
-      pos: site.clone().add(shot.off.clone().multiplyScalar(far)).add(shift),
-      look: site.clone().add(shot.look).add(shift),
-    };
+  const insetAt = (i: number) => insets[i] ?? NO_INSET;
+
+  /**
+   * Works out the camera for every stop. Each island is framed in the part of
+   * the canvas its caption leaves free: beside it on a wide screen, above it
+   * on a phone.
+   */
+  function reframe() {
+    poses.forEach((p, i) => {
+      const shot = pickAt(SHOTS, i);
+      const site = pickAt(SITES, i);
+      const inset = insetAt(i);
+      const freeW = Math.max(120, width - inset.left);
+      const freeH = Math.max(120, height - inset.bottom);
+      const a = freeW / freeH;
+      // Pull back on a narrow view so the whole island stays in frame...
+      let far = a < 1 ? 1 + (1 - a) * 1.1 : 1;
+      far *= a < 1.5 ? 1.3 : 1.15;
+      // ...and again where the caption takes height: the field of view spans
+      // the whole canvas, and the island has only what is above the caption.
+      far *= height / freeH;
+      p.pos.copy(shot.off).multiplyScalar(far).add(site);
+      p.look.copy(shot.look).add(site);
+    });
+    viewStale = true;
+    tagsStale = true;
+    shadowsStale = true;
   }
 
   function heroAt(s: number) {
     const k = Math.min(Math.floor(s), STANDS.length - 2);
     return tmp2.copy(pickAt(STANDS, k)).lerp(pickAt(STANDS, k + 1), s - k);
-  }
-
-  function goTo(target: number) {
-    const i = Math.max(0, Math.min(last, Math.round(target)));
-    if (i === cur && !walk) return;
-    const steps = Math.abs(i - at);
-    const wd = still() ? 0 : Math.min(3.2, 0.5 + steps * 1.1);
-    const fd = still() ? 0 : Math.max(1.6, wd);
-    walk = { from: at, to: i, t0: clock, dur: wd };
-    const p = pose(i);
-    fly = { fp: camPos.clone(), fl: camLook.clone(), tp: p.pos, tl: p.look, t0: clock, dur: fd };
-    cur = i;
-    arrived = false;
-    tagsStale = true;
-    for (const t of tags) t.el.classList.remove('is-shown');
-    if (still()) draw();
-    else wake();
   }
 
   /* ---------------- one step of the world ---------------- */
@@ -296,55 +322,73 @@ export function createWorld(options: WorldOptions): World {
     clock += dt;
     const drift = still() ? 0 : dt;
 
-    // The figure.
-    let moving = false;
-    if (walk) {
-      const wt = walk.dur ? Math.min(1, (clock - walk.t0) / walk.dur) : 1;
-      const prev = at;
-      at = walk.from + (walk.to - walk.from) * ease(wt);
-      moving = wt < 1;
-      if (moving) {
-        const a = heroAt(prev).clone();
-        const b = heroAt(at);
-        if (a.distanceToSquared(b) > 1e-6) yaw = Math.atan2(b.x - a.x, b.z - a.z);
-      } else {
-        at = walk.to;
-        walk = null;
-      }
+    // The figure follows the page's scroll, a little behind it, so the steps
+    // of a wheel become a walk. In a still it stands on the nearest island.
+    const prev = at;
+    if (still()) at = Math.round(target);
+    else {
+      at += (target - at) * (1 - Math.exp(-dt * 9));
+      if (Math.abs(target - at) < 0.0004) at = target;
     }
+    shifting = at !== prev;
+    if (shifting) {
+      travelled = true;
+      const a = heroAt(prev).clone();
+      const b = heroAt(at);
+      if (a.distanceToSquared(b) > 1e-8) yaw = Math.atan2(b.x - a.x, b.z - a.z);
+      phase += Math.abs(at - prev) * STRIDE;
+    }
+    const walking = !still() && dt > 0 && Math.abs(at - prev) / dt > 0.03;
+    gait += ((walking ? 1 : 0) - gait) * Math.min(1, still() ? 1 : dt * 10);
     const hp = heroAt(at);
-    const stride = moving ? Math.sin(clock * 11) : 0;
+    const stride = Math.sin(phase) * gait;
     const { hero } = set;
-    hero.root.position.set(hp.x, hp.y + (moving ? Math.abs(stride) * 0.08 : 0), hp.z);
+    hero.root.position.set(hp.x, hp.y + Math.abs(stride) * 0.08, hp.z);
     hero.legL.rotation.x = stride * 0.6;
     hero.legR.rotation.x = -stride * 0.6;
     hero.armL.rotation.x = -stride * 0.5;
     hero.armR.rotation.x = stride * 0.5;
-    let turn = (moving ? yaw : 0) - hero.root.rotation.y;
+    // It faces the way it walks, forwards or back, and the visitor at rest.
+    let turn = (gait > 0.2 ? yaw : 0) - hero.root.rotation.y;
     while (turn > Math.PI) turn -= Math.PI * 2;
     while (turn < -Math.PI) turn += Math.PI * 2;
     hero.root.rotation.y += turn * Math.min(1, still() ? 1 : dt * 8);
 
-    // The camera.
-    if (fly) {
-      const ft = fly.dur ? Math.min(1, (clock - fly.t0) / fly.dur) : 1;
-      const fe = ease(ft);
-      camPos.copy(fly.fp).lerp(fly.tp, fe);
-      camPos.y += Math.sin(fe * Math.PI) * (still() ? 0 : 2.5);
-      camLook.copy(fly.fl).lerp(fly.tl, fe);
-      if (ft >= 1) fly = null;
-    }
-    if (!walk && !fly && !arrived) {
-      arrived = true;
-      tagsStale = true;
-      shadowsStale = true;
-      if (cur === last && !still()) burst();
-      options.onArrive?.(cur);
-    }
+    // The camera: between the two stops' cameras, with a rise over the bridge.
+    const k = Math.min(Math.floor(at), last - 1);
+    const e = ease(at - k);
+    const from = pickAt(poses, k);
+    const to = pickAt(poses, k + 1);
+    camPos.copy(from.pos).lerp(to.pos, e);
+    camPos.y += still() ? 0 : Math.sin(e * Math.PI) * 2.5;
+    camLook.copy(from.look).lerp(to.look, e);
     camera.position.copy(camPos);
     camera.lookAt(camLook);
+    // Slide the picture so the island sits in what the caption leaves free.
+    const ia = insetAt(k);
+    const ib = insetAt(k + 1);
+    const ox = (ia.left + (ib.left - ia.left) * e) / 2;
+    const oy = (ia.bottom + (ib.bottom - ia.bottom) * e) / 2;
+    if (viewStale || Math.abs(ox - offsetX) > 0.5 || Math.abs(oy - offsetY) > 0.5) {
+      viewStale = false;
+      offsetX = ox;
+      offsetY = oy;
+      camera.setViewOffset(width, height, -ox, oy, width, height);
+    }
     // The tags are projected below, before the renderer would do this itself.
     camera.updateMatrixWorld();
+
+    // Standing on a stop: its tags come up, and at the last one, the leaves.
+    const near = Math.round(at);
+    const settled = Math.abs(at - near) < 0.05 && Math.abs(target - at) < 0.02;
+    if (near !== cur || settled !== arrived) {
+      const landing = settled && !arrived;
+      cur = near;
+      arrived = settled;
+      tagsStale = true;
+      shadowsStale = true;
+      if (landing && cur === last && travelled && !still() && leafLife >= LEAF_LIFE_S) burst();
+    }
 
     // The light follows the figure, so its shadow map only ever has to cover
     // the island in play.
@@ -408,7 +452,7 @@ export function createWorld(options: WorldOptions): World {
 
     // Tags follow their anchors. The camera is still once it has landed, so
     // this only runs while something travels or after a change.
-    if (tagsStale || walk || fly) placeTags();
+    if (tagsStale || shifting) placeTags();
   }
 
   function placeTags() {
@@ -454,7 +498,7 @@ export function createWorld(options: WorldOptions): World {
   function render() {
     // The figure's shadow moves only while it walks; a rotor's shadow standing
     // still while the rotor turns is not worth a depth pass every frame.
-    if (shadowsStale || walk || fly) {
+    if (shadowsStale || shifting) {
       renderer.shadowMap.needsUpdate = true;
       shadowsStale = false;
     }
@@ -468,15 +512,12 @@ export function createWorld(options: WorldOptions): World {
   /** One frame, outside the loop: for stills, resizes and theme changes. */
   function draw() {
     if (halted() || !compiled) return;
-    // A still has no time in it: whatever was travelling lands now.
-    if (walk) walk.dur = 0;
-    if (fly) fly.dur = 0;
     step(0);
     render();
   }
 
   /** Whether anything is travelling: those frames run at full rate. */
-  const travelling = () => walk !== null || fly !== null || leafLife < LEAF_LIFE_S;
+  const travelling = () => Math.abs(target - at) > 0.0004 || gait > 0.02 || leafLife < LEAF_LIFE_S;
 
   function govern(ms: number) {
     if (tier === 2 || !travelling()) return;
@@ -538,13 +579,7 @@ export function createWorld(options: WorldOptions): World {
     shadowsStale = true;
     // The box may have changed size while the context was away.
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    if (!fly) {
-      const p = pose(cur);
-      camPos.copy(p.pos);
-      camLook.copy(p.look);
-    }
+    reframe();
     wake();
   };
   canvas.addEventListener('webglcontextlost', onLost);
@@ -552,9 +587,7 @@ export function createWorld(options: WorldOptions): World {
 
   /* ---------------- start ---------------- */
 
-  const p0 = pose(cur);
-  camPos.copy(p0.pos);
-  camLook.copy(p0.look);
+  reframe();
 
   // Compile the shaders off the first frame, in parallel where the browser
   // can: otherwise the first draw stalls the page while they build.
@@ -568,7 +601,30 @@ export function createWorld(options: WorldOptions): World {
     });
 
   return {
-    goTo,
+    setProgress(next) {
+      const clamped = Math.max(0, Math.min(last, next));
+      if (clamped === target) return;
+      const stopChanged = Math.round(clamped) !== Math.round(target);
+      // A jump of more than two stops (a link to a far stop) is a cut, not a
+      // sprint through everything in between.
+      if (Math.abs(clamped - at) > 2.2) {
+        at = clamped;
+        tagsStale = true;
+        shadowsStale = true;
+      }
+      target = clamped;
+      // A still only changes when the nearest island does.
+      if (!still()) wake();
+      else if (stopChanged) draw();
+    },
+
+    setInsets(next) {
+      insets = next;
+      reframe();
+      if (raf) return;
+      if (ready || still()) draw();
+      else wake();
+    },
 
     setDark(dark) {
       applyTheme(dark);
@@ -600,17 +656,7 @@ export function createWorld(options: WorldOptions): World {
       tagsStale = true;
       shadowsStale = true;
       renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      // Reframe at once unless a flight is under way; then retarget it.
-      const p = pose(cur);
-      if (fly) {
-        fly.tp = p.pos;
-        fly.tl = p.look;
-      } else {
-        camPos.copy(p.pos);
-        camLook.copy(p.look);
-      }
+      reframe();
       if (raf) return;
       if (ready || still()) draw();
       else wake();

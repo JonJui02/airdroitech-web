@@ -1550,26 +1550,44 @@ html.tt-ready .count-text[data-count='play'] .count-live {
    (src/components/story/). Proposed exception to CLAUDE.md rule 3, recorded
    there.
 
-   Layout is final in the served HTML: nothing here waits on script to take
-   its place, and the canvas and the illustration share one box, so swapping
-   them moves nothing.
+   Seven sections, each a screen tall, in ordinary document flow. Behind them
+   the stage is pinned (position: sticky) and the sections scroll over it.
+   The page's own scroll moves the figure; no rule here, and no script, takes
+   the wheel or the touch.
 
-   Phone first. Column: top bar, stage, dock (caption, then controls). From
-   1024px the stage fills the screen and the dock sits over its bottom-left.
-   On a short landscape screen the stage and the dock sit side by side.
+   Every caption is visible at rest and in flow, so without script, without
+   the scene, or with styles half-loaded, this is a plain long page.
+
+   With script the captions stack ([data-stack], set once StoryShell has
+   measured them): each section pins as it arrives, its caption at the foot of
+   the screen, and the next slides up over it. A caption never crosses the
+   scene, so the walk is never hidden behind one.
+
+   Phone first: a caption is a full-width sheet at the foot of its section.
+   From 1024px it is a card at the bottom left. On a short landscape screen it
+   is a column down the left.
 --------------------------------------------------------------------------- */
 .story {
+  --story-bar: 56px;
+  /* How far down the screen things pin: under the bar, while the bar is
+     itself pinned. */
+  --story-pin: var(--story-bar);
+  /* One screen less the bar. svh, not dvh: it must not change as a phone's
+     address bar slides away, or the path would stretch under the thumb. */
+  --story-screen: calc(100vh - var(--story-pin));
   --story-sky: linear-gradient(#d7ebe1, #eef7f2 55%, #f6fbed);
   --story-stone: #e9ebec;
   /* A pale sun by day, a teal-100 moon at dusk. Never lime: lime is for the
      one action that matters, not decoration (brand-guardian, 2026-11-27). */
   --story-sun: #ffffff;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-  overflow: hidden;
   background: var(--chrome-ground);
+}
+
+@supports (height: 100svh) {
+  .story {
+    --story-screen: calc(100svh - var(--story-pin));
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1588,17 +1606,35 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 
 /* ---- top bar ---- */
 .story-bar {
-  position: relative;
-  z-index: 3;
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 56px;
+  height: var(--story-bar);
   padding: 0 8px 0 20px;
   border-bottom: 1px solid var(--chrome-line);
   background: var(--chrome-ground);
+}
+
+/* How far along the journey the page is: a line that fills the bar's edge. */
+.story-meter {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  pointer-events: none;
+}
+
+.story-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--chrome-state);
+  transform: scaleX(0);
+  transform-origin: left;
 }
 
 .story-trail {
@@ -1613,7 +1649,7 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   list-style: none;
 }
 
-.story-trail button {
+.story-trail a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1628,12 +1664,12 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   transition: color 200ms ease-out, border-color 200ms ease-out;
 }
 
-.story-trail button:hover,
-.story-trail button[data-done] {
+.story-trail a:hover,
+.story-trail a[data-done] {
   color: var(--chrome-body);
 }
 
-.story-trail button[aria-current] {
+.story-trail a[aria-current] {
   border-bottom-color: var(--chrome-state);
   color: var(--chrome-ink);
 }
@@ -1645,8 +1681,8 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   border: 1.5px solid var(--chrome-meta);
 }
 
-.story-trail button[data-done] .story-trail-dot,
-.story-trail button[aria-current] .story-trail-dot {
+.story-trail a[data-done] .story-trail-dot,
+.story-trail a[aria-current] .story-trail-dot {
   border-color: var(--chrome-state);
   background: var(--chrome-state);
 }
@@ -1667,22 +1703,19 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   color: var(--chrome-link);
 }
 
-/* ---- main: the stage, then the dock ---- */
+/* ---- main: the pinned stage, and the track of stops over it ---- */
 .story-main {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 0;
+  position: relative;
 }
 
-/* ---- stage ---- */
 .story-stage {
-  position: relative;
-  flex: 1 1 0;
-  min-height: 34%;
+  position: sticky;
+  top: var(--story-pin);
+  z-index: 0;
+  height: var(--story-screen);
   overflow: hidden;
   background: var(--story-sky);
-  /* Sideways drags are swipes; vertical ones stay the browser's. */
+  /* A touch on the scene scrolls the page, like a touch anywhere else. */
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
@@ -1748,27 +1781,59 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   color: #ffffff;
 }
 
-/* ---- dock: caption and controls ---- */
-.story-dock {
+/* The track starts where the stage does and scrolls over it. It lets taps
+   through to the scene; only the captions take them. */
+.story-track {
   position: relative;
   z-index: 2;
+  margin: calc(-1 * var(--story-screen)) 0 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.story-stop {
   display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  min-height: 0;
+  align-items: flex-end;
+  min-height: var(--story-screen);
+  /* An anchor lands the stop just under the bar. StoryShell reads this value
+     to know where "in place" is. */
+  scroll-margin-top: var(--story-pin);
+}
+
+/* A link the browser scrolls to on focus stops clear of the bar and of the
+   screen's foot, not under either. */
+.story-card a {
+  scroll-margin: calc(var(--story-pin) + 12px) 0 12px;
+}
+
+/* A heading is focused by script when a link jumps to its stop. The ring
+   shows for a keyboard, as for any focus; the heading is not a control. */
+.story-title:focus {
+  outline-offset: 4px;
+}
+
+.story-card {
+  width: 100%;
+  padding: 16px 20px 18px;
   border-top: 1px solid var(--chrome-line);
   background: var(--chrome-ground);
+  pointer-events: auto;
 }
 
-.story-caption {
-  flex: 0 1 auto;
-  min-height: 0;
-  padding: 18px 20px 16px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+/* Stacked: every section pins under the bar, a screen tall and see-through,
+   with its caption at its foot. Later sections paint over earlier ones, and
+   one shared height means no earlier caption shows round a later one. */
+.story[data-stack] .story-stop {
+  position: sticky;
+  top: var(--story-pin);
+  height: var(--story-screen);
 }
 
-.story-caption ol,
+.story[data-stack] .story-card {
+  min-height: var(--story-card-h, 0px);
+}
+
 .story-more {
   margin: 0;
   padding: 0;
@@ -1817,14 +1882,16 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   margin-top: 14px;
 }
 
+/* Tight enough that three product names share one row at 375px: on a phone
+   every caption is as tall as the tallest, so a second row costs the scene. */
 .story-more a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 14px;
+  padding: 0 10px;
   border: 1.5px solid var(--btn2-border);
   color: var(--chrome-link);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   transition: border-color 200ms ease-out;
 }
@@ -1858,7 +1925,7 @@ html.tt-ready .count-text[data-count='play'] .count-live {
 }
 
 .story-page {
-  margin-right: 16px;
+  margin-right: 20px;
   color: var(--chrome-link);
   text-decoration: underline;
   text-decoration-color: var(--chrome-border);
@@ -1869,92 +1936,21 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   text-decoration-color: currentColor;
 }
 
-.story-controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--chrome-line);
-}
-
-.story-btn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 48px;
-  min-height: 48px;
-  padding: 0 12px;
-  /* chrome-meta: the outline of a control has to clear 3:1 in both themes. */
-  border: 1.5px solid var(--chrome-meta);
-  color: var(--chrome-ink);
-  font-size: 15px;
-  font-weight: 600;
-  transition: border-color 200ms ease-out, background-color 200ms ease-out;
-}
-
-.story-btn:hover:not([aria-disabled='true']) {
-  border-color: var(--btn2-border);
-}
-
-/* Back at the first stop. aria-disabled, so it keeps focus; see StoryShell. */
-.story-btn[aria-disabled='true'] {
-  border-color: var(--chrome-line);
-  color: var(--chrome-line-dark);
-  cursor: default;
-}
-
-/* Phones: Back and Play are icons; their names are in aria-label. */
-.story-btn-label {
-  display: none;
-}
-
-.story-btn-next {
-  padding: 0 18px;
-  border-color: #2f7f59;
-  background: #2f7f59;
-  color: #ffffff;
-}
-
-.story-btn-next:hover {
-  border-color: #235e42;
-  background: #235e42;
-}
-
-.story-readout {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  padding: 0 6px;
+.story-hint {
+  margin-top: 10px;
   color: var(--chrome-meta);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  white-space: nowrap;
+  font-size: 13.5px;
 }
 
-.story-meter {
-  display: block;
-  height: 3px;
-  background: var(--chrome-line);
-}
-
-.story-meter > span {
-  display: block;
-  height: 100%;
-  background: var(--chrome-state);
-  transform-origin: left;
-  transition: transform 200ms ease-out;
-}
-
-/* The legal line: in the map on phones, bottom-right on desktop. */
+/* The page list shown only without JavaScript, and the legal line: plain
+   blocks at the end of the page. */
+.story-pages,
 .story-foot {
-  display: none;
+  position: relative;
+  z-index: 2;
+  padding: 16px 20px;
+  border-top: 1px solid var(--chrome-line);
+  background: var(--chrome-ground);
 }
 
 /* ---- the map sheet ---- */
@@ -2014,7 +2010,7 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   background: var(--chrome-line);
 }
 
-.story-map-list button {
+.story-map-list a {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2025,14 +2021,13 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   color: var(--chrome-ink);
   font-size: 15px;
   line-height: 1.3;
-  text-align: left;
 }
 
-.story-map-list button:hover {
+.story-map-list a:hover {
   background: var(--chrome-hover);
 }
 
-.story-map-list button[aria-current] {
+.story-map-list a[aria-current] {
   box-shadow: inset 3px 0 0 var(--chrome-state);
   font-weight: 600;
 }
@@ -2069,62 +2064,43 @@ html.tt-ready .count-text[data-count='play'] .count-live {
   border-color: var(--btn2-border-hover);
 }
 
-/* ---- short landscape screens: stage and dock side by side ---- */
+/* ---- short landscape screens: the caption is a column down the left ---- */
 @media (max-height: 479px) and (min-width: 560px) {
-  .story-bar {
-    min-height: 48px;
+  .story {
+    --story-bar: 48px;
   }
 
-  .story-main {
-    flex-direction: row;
+  .story-stop {
+    align-items: stretch;
   }
 
-  .story-stage {
-    min-height: 0;
-  }
-
-  .story-dock {
-    flex: 0 0 46%;
+  .story-card {
+    width: 46%;
     min-width: 280px;
     border-top: 0;
-    border-left: 1px solid var(--chrome-line);
-  }
-
-  .story-caption {
-    flex: 1 1 auto;
+    border-right: 1px solid var(--chrome-line);
   }
 }
 
-/* ---- too small for one screen: 400% zoom, or a very short narrow window.
-   The page stops being a fixed screen and scrolls like any other, so nothing
-   is clipped out of reach (WCAG 1.4.10). ---- */
-@media (max-height: 419px) and (max-width: 559px) {
+/* ---- a very small window, as at 400% zoom: the bar would be a quarter of
+   it, so it scrolls away with the page instead of staying pinned ---- */
+@media (max-height: 360px) and (max-width: 559px) {
   .story {
-    height: auto;
-    min-height: 100dvh;
-    overflow: visible;
+    --story-pin: 0px;
   }
 
-  .story-main,
-  .story-dock {
-    flex: none;
-  }
-
-  .story-stage {
-    flex: none;
-    height: 160px;
-    min-height: 0;
-  }
-
-  .story-caption {
-    overflow: visible;
+  .story-bar {
+    position: static;
   }
 }
 
-/* ---- desktop: the stage fills the screen, the dock sits over it ---- */
+/* ---- desktop: the caption is a card at the bottom left of the scene ---- */
 @media (min-width: 1024px) and (min-height: 480px) {
+  .story {
+    --story-bar: 64px;
+  }
+
   .story-bar {
-    min-height: 64px;
     padding: 0 20px 0 32px;
   }
 
@@ -2132,56 +2108,39 @@ html.tt-ready .count-text[data-count='play'] .count-live {
     display: block;
   }
 
-  .story-stage {
-    min-height: 0;
-  }
-
   .story-tag {
     padding: 7px 11px;
     font-size: 13.5px;
   }
 
-  .story-dock {
-    position: absolute;
-    bottom: 32px;
-    left: 32px;
-    width: min(500px, 40vw);
-    max-height: calc(100% - 64px - 64px);
-    border: 1px solid var(--chrome-line);
+  .story-stop {
+    padding: 0 32px 32px;
   }
 
-  .story-caption {
-    padding: 24px 26px 20px;
+  .story-card {
+    width: min(500px, 40vw);
+    padding: 24px 26px 26px;
+    border: 1px solid var(--chrome-line);
   }
 
   .story-body {
     font-size: 16px;
   }
 
-  .story-controls {
-    padding: 8px;
+  .story-more a {
+    padding: 0 14px;
+    font-size: 15px;
   }
 
-  .story-btn-label {
-    display: inline;
-  }
-
+  .story-pages,
   .story-foot {
-    position: absolute;
-    right: 32px;
-    bottom: 20px;
-    z-index: 2;
-    display: block;
-    padding: 0 10px;
-    background: var(--chrome-ground);
+    padding: 16px 32px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .story-part,
-  .story-meter > span,
-  .story-trail button,
-  .story-btn,
+  .story-trail a,
   .story-go {
     transition: none;
   }

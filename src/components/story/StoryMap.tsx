@@ -2,16 +2,17 @@
 
 import Link from 'next/link';
 import { useRef } from 'react';
+import { plainClick } from '@/components/rooms/RoomNext';
 import { COMPANY_LINE } from '@/lib/site';
-import { STORY, STORY_PAGES } from './story';
+import { STORY, STORY_PAGES, stopId } from './story';
 
 /**
  * The map: every stop of the journey, and every page of the site.
  *
  * It is the way round the story. A visitor who wants a normal website opens
  * it and goes straight to a page; one who is lost in the story jumps to any
- * stop. On phones it is also where the trail lives, since seven 44px targets
- * do not fit in the top bar.
+ * stop without scrolling to it. On phones it is also where the trail lives,
+ * since seven 44px targets do not fit in the top bar.
  *
  * A native <dialog> opened with showModal(): the browser supplies the focus
  * trap, Escape to close, and the return of focus to the button.
@@ -65,15 +66,20 @@ export function StoryMap({ index, onGo }: { index: number; onGo: (stop: number) 
           </div>
 
           <h3 className="story-map-label">The journey</h3>
-          <ol className="story-map-list">
+          <ol role="list" className="story-map-list">
             {STORY.map((s, i) => (
               <li key={s.key}>
-                <button
-                  type="button"
+                {/* A real anchor to the stop; a plain click scrolls there smoothly. */}
+                <a
+                  href={`#${stopId(s)}`}
                   aria-current={i === index ? 'step' : undefined}
-                  onClick={() => {
-                    onGo(i);
+                  onClick={(e) => {
+                    const plain = plainClick(e);
+                    if (plain) e.preventDefault();
+                    // Close first: closing hands focus back to the Map button,
+                    // and onGo then moves it on to the stop.
                     close();
+                    if (plain) onGo(i);
                   }}
                 >
                   <span className="story-map-num">{i === 0 ? 'Start' : `Stop ${i}`}</span>
@@ -81,13 +87,13 @@ export function StoryMap({ index, onGo }: { index: number; onGo: (stop: number) 
                   <span aria-hidden="true" className="text-chrome-link">
                     →
                   </span>
-                </button>
+                </a>
               </li>
             ))}
           </ol>
 
           <h3 className="story-map-label">Or go straight to a page</h3>
-          <ul className="story-map-pages">
+          <ul role="list" className="story-map-pages">
             {STORY_PAGES.map((p) => (
               <li key={p.href}>
                 <Link href={p.href}>{p.label}</Link>

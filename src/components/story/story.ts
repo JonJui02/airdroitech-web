@@ -111,8 +111,10 @@ export const STORY: readonly StoryStop[] = [
     // "work on", never "build" or "created" (content proposal rule 1). But
     // panes/copy.ts records an earlier CEO direction against any "our team"
     // framing, so the title and first sentence need a ruling: needs-signoff.
-    // Product descriptors: PRODUCTS in src/lib/site.ts. Polyaire line: Footer.
-    body: 'AirTouch, AirTouch Beam and PolyPlan are Polyaire Group products that our teams work on: smart home climate control, a smart companion for split-system air conditioners, and CAD software for HVAC professionals. Polyaire is Australia’s largest air-conditioning wholesale network.',
+    // Product descriptors: PRODUCTS in src/lib/site.ts. Kept to one sentence:
+    // this is the longest caption, and on a phone every caption takes its
+    // height, so each line here costs the scene a line at every stop.
+    body: 'AirTouch, AirTouch Beam and PolyPlan are Polyaire Group products that our teams work on: smart home climate control, a smart companion for split-system air conditioners, and CAD software for HVAC professionals.',
     page: { label: 'All projects', href: '/projects/' },
     more: [
       { label: 'AirTouch', href: '/projects/airtouch/' },
@@ -179,8 +181,8 @@ export const STORY_PAGES: readonly StoryLink[] = [
   { label: 'Privacy', href: '/data-protection-and-privacy-policy/' },
 ];
 
-/** Seconds a stop holds while Play is on. */
-export const PLAY_HOLD_S = 7;
+/** A stop's anchor on the page: the trail, the map and "Start" all link to it. */
+export const stopId = (stop: StoryStop) => `stop-${stop.key}`;
 
 export const clampStop = (i: number) => Math.max(0, Math.min(STOPS - 1, i));
 

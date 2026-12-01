@@ -2,7 +2,8 @@
 
 Status: prototype on branch `feat/story-mode-home`. Not merged. Copy not signed
 off. Written 2026-11-26, revised 2026-11-27 after the brand, accessibility,
-performance and content reviews (section 12).
+performance and content reviews (section 12), and on 2026-12-01 when the
+buttons were replaced by scroll navigation (section 3).
 
 ## 1. Goal
 
@@ -47,17 +48,33 @@ Seven stops. The visitor is the walking figure.
 | 5 | Roles | Is there a role for you? | Two doors | `/careers/open-positions/` |
 | 6 | Join | — | Summit gate under the sun | `/careers/open-positions/`, email, `/get-in-touch/` |
 
-Ways to move, all equivalent:
+### Scrolling is the control
 
-- **Next / Back** buttons (48 px, bottom of the screen, thumb reach on phones).
-- **Arrow keys**, plus Home and End.
+The first build had Next, Back and Play buttons. They are gone. The page
+scrolls like any page, and scrolling is what moves the figure: scroll down and
+it walks to the next island, scroll up and it walks back. On a phone that is a
+thumb on the page; on a desktop the wheel, the trackpad, the keyboard (Space,
+Page Down, the arrows) or the scrollbar.
+
+The page is seven sections, each one screen tall. The scene is pinned behind
+them. Each section pins in turn with its caption at the foot of the screen, and
+the next caption slides up over it, so no caption ever crosses the scene and
+the walk is never hidden.
+
+This is scroll-driven, not scroll-jacked. Nothing listens for the wheel or a
+touch, nothing prevents one, and nothing snaps the page. The code only reads
+how far the page has scrolled. It is the same pattern as the approved product
+scenes (`ScrollStage`, `ProductHero`).
+
+Shortcuts, for when scrolling is not what the visitor wants:
+
+- **The trail** in the top bar (desktop) or the **Map** sheet (phone) goes to any stop.
 - **Tap or click an island** to walk to it.
-- **Swipe** left or right on the scene.
-- **The trail** in the top bar (desktop) or the **Map** sheet (phone) jumps to any stop.
-- **Play** walks the whole path on its own, about seven seconds a stop, until the visitor touches anything or starts reading.
+- **Start the journey** on the first stop.
 
-A visitor who does not want the story has **Map**, which also lists every page
-of the site as plain links.
+All three are plain links to the stops' anchors, so they work from the keyboard
+and without script. A visitor who does not want the story has **Map**, which
+also lists every page of the site.
 
 ## 4. Architecture
 
@@ -76,11 +93,17 @@ src/components/story/world/build.ts      low-poly helpers, the colour table and 
 src/styles/globals.css                   .story-* rules
 ```
 
-Data flow: `StoryShell` owns one integer, the current stop. It renders all
-seven stops into the caption (inactive ones carry `hidden`), and passes the
-index to `StoryStage`. `StoryStage` calls `world.goTo(index)`. The world owns
-the walk, the camera flight and the ambient motion, and calls back when the
-figure arrives. Nothing in React re-renders per frame.
+Data flow: `StoryShell` renders the seven stops as sections in document flow.
+A passive scroll listener, at most once a frame, turns `scrollY` into a place
+along the path (2.5 is half-way across the third bridge) and hands it to the
+scene through `StoryStage`: `world.setProgress(2.5)`. The world moves the
+figure and the camera to match, a little behind the scroll so that the steps
+of a wheel become a walk. React re-renders only when the nearest stop changes,
+to move the trail's marker.
+
+`StoryShell` also measures what each caption covers and tells the scene, so
+each island is framed in the part of the canvas its caption leaves free:
+beside it on a wide screen, above it on a phone.
 
 The world has no knowledge of React and React has no knowledge of three.js, so
 either side can be replaced. Only the three files under `world/` import
@@ -115,23 +138,28 @@ Designed at 375 px first.
 
 | Width | Layout |
 |---|---|
-| Below 1024 px | Column: top bar, scene, caption, controls. The scene takes the space the caption leaves, never less than 34% of the height. The caption scrolls inside itself if a stop's copy is long. The camera reframes to the canvas's own aspect ratio. Tags over the scene step over one another instead of colliding. |
-| 1024 px and up | The scene fills the screen. The caption sits bottom-left over it and the camera shifts the island right so the two never overlap. The trail is in the top bar. |
-| Landscape phone, short screens | Below 480 px of height the scene and caption sit side by side. |
-| Narrower than 560 px and shorter than 420 px (400% zoom) | The page stops being one fixed screen and scrolls, so no control is clipped out of reach. |
+| Below 1024 px | The caption is a full-width sheet docked at the foot of the screen; the scene has everything above it. Every caption is the height of the tallest, so the sheet does not jump between stops: about 350 px at 375 px wide, which leaves the scene 260 px on a 667 px phone and 400 px on an 812 px one. |
+| 1024 px and up | The scene fills the screen under the bar. The caption is a 500 px card at the bottom left and the island is framed in the space to its right. The trail is in the top bar. |
+| Landscape phone, short screens | The caption is a column down the left. It is taller than the screen there, so the captions scroll past instead of stacking. |
+| 400% zoom (320 by 256) | No stacking and nothing pinned over the text: a plain long page with the scene behind it. |
 
-The canvas is sized by a `ResizeObserver` on its own box, not the window, so
-rotation, the mobile URL bar and split-screen all reframe correctly. Pixel
-density is capped at 2.
+Stacking is switched on only once the captions have been measured and the
+tallest leaves at least 18% of the stage clear. Otherwise the sections stay in
+plain flow. One screen is measured in `svh`, so the path does not stretch as a
+phone's address bar slides away.
+
+The canvas is sized by a `ResizeObserver` on its own box, not the window.
+Pixel density is capped at 2. Tags over the scene step over one another
+instead of colliding.
 
 ## 6. Fallbacks
 
 | Situation | What the visitor gets |
 |---|---|
-| No JavaScript | A plain scrolling page: all seven stops with their links, the island illustration, then a list of every page. A `<noscript>` style block un-hides the stops and removes the controls that need script. |
+| No JavaScript | A plain long page: all seven stops with their links, in flow, over the island illustration, then a list of every page. Nothing has to be un-hidden, because nothing is hidden. The map button and theme switch, which need script, are removed. |
 | JavaScript, WebGL unavailable | The same single-screen layout with the SVG illustration in place of the canvas. Every control still works. |
 | WebGL context lost (phones do this to backgrounded tabs) | The illustration while the context is away; the scene resumes when the browser restores it. |
-| Reduced motion | The 3D scene as stills: the camera cuts, the figure does not walk, nothing drifts or spins, Play is not offered. One frame is drawn per change. |
+| Reduced motion | The 3D scene as stills: the figure stands on the nearest island, the camera cuts when that changes, nothing drifts or spins. Links to stops jump instead of gliding. One frame is drawn per change. |
 | Slow device | The scene steps down by itself: full, then 1x density with no shadows, then stills. |
 | Tab hidden, or canvas off screen | The loop stops. |
 | While three.js loads | The SVG illustration, already in the server HTML. The canvas replaces it on its first frame. |
@@ -143,14 +171,14 @@ figure and a flying camera are outside that, as the dial, the carousels and the
 product scenes were. The branch adds a **proposed** exception to CLAUDE.md with
 these safeguards. Merging the pull request is the approval.
 
-- Every stop's heading, copy and links are in the server HTML.
-- No resting state is invisible: before the canvas draws, the illustration is
-  already there.
-- Nothing plays on a timer unless the visitor presses Play. Play stops on any
-  input, when focus enters the caption, when the tab is hidden and at the last
-  stop, and is not offered under reduced motion.
-- No scroll-jacking. The wheel and vertical touch are never captured.
-- Every stop is reachable by keyboard and by a 44 px or larger control.
+- Every stop's heading, copy and links are in the server HTML, in document
+  flow and visible at rest. Nothing is hidden waiting for script.
+- The scroll is the browser's own. Nothing listens for the wheel or a touch,
+  prevents one, or snaps the page. Motion happens only while the visitor
+  scrolls, and stops when they stop.
+- Nothing plays on a timer. There is no autoplay.
+- Before the canvas draws, the illustration is already there.
+- Every stop is reachable by keyboard, by scrolling or by its link.
 - Reduced motion gets stills. A slow device steps down to stills.
 - Homepage only.
 
@@ -178,7 +206,6 @@ Neither is in this repository.
 | The team | AirMate supports the customers who use the products | Anniversary dialog | Needs sign-off |
 | The team | Grouping the company as these three teams | Proposal, pages slide | Needs sign-off |
 | Our work | The three product descriptors | `PRODUCTS`, `src/lib/site.ts` | Live |
-| Our work | "Polyaire is Australia's largest air-conditioning wholesale network" | `Footer.tsx` | Live |
 | Our work | "that our teams work on", and the title "What would you work on?" | Proposal, rule 1 | Needs a ruling (below) |
 | Life here | "Quality. Integrity. Kindness." | Brand phrase, `careers-copy.ts` | Live |
 | Life here | Interns get real-life work experience; the Switch Championship, hosted by AirdroiTech | `careers-copy.ts` | Live |
@@ -254,7 +281,8 @@ as a long task on a mid-range phone, build it an island at a time.
 
 | Risk | Mitigation |
 |---|---|
-| A visitor wants a normal website | Map lists every page. Every stop links to its page. The pages themselves are unchanged. |
+| A visitor wants a normal website | It scrolls like one. Map lists every page. Every stop links to its page. The pages themselves are unchanged. |
+| Seven screens is a long scroll | The trail and the map jump to any stop. The length is the story; cut a stop to shorten it. |
 | Copy goes live before sign-off | The branch is not merged. Section 8 lists each line. The flag turns the story off. |
 | three.js upgrades change the look | The version is pinned exactly. |
 | Battery drain on phones | 20 frames a second on phones when nothing is walking, shadow map redrawn only while something travels, stop when hidden, step down when slow. |
@@ -306,3 +334,52 @@ at a time (above).
 **Content.** See section 8. The copy was rewritten onto published sentences,
 three stops are marked as needing sign-off, and the deck's unsupported lines
 are listed rather than shipped.
+
+## 13. Scroll navigation (2026-12-01)
+
+Asked for after the first demo: remove Next, Back and Play, and let scrolling
+move the figure, the same on a phone.
+
+What changed:
+
+- The page became seven scrolling sections over a pinned scene (section 3).
+- The world lost its step-by-step walk and flight. It now takes a position
+  along the path and follows it, so the figure walks forwards or backwards at
+  the speed of the scroll.
+- Captions stack at the foot of the screen. The first attempt let each caption
+  scroll away up the screen, and on a phone that hid the walk behind it.
+- Play is gone, and with it the only timed motion on the page.
+- The longest caption was cut to one sentence and the "Back to the start" link
+  removed, because on a phone every caption takes the height of the tallest.
+
+The accessibility agent reviewed this version. One blocker, fixed: a stacked
+section is a fixed screen high, so a caption that grew after it was measured
+(web fonts landing, or a visitor's own text-spacing styles) could be pinned
+with its top out of reach. Every caption is now watched, and a change measures
+again: the shared height follows, or stacking is dropped if it no longer fits.
+Also applied from that review:
+
+- A link to a stop (trail, map, "Start the journey") moves keyboard focus to
+  that stop's heading, so the next Tab carries on from there.
+- Focus landing on a link in a caption that is stacked under another brings its
+  stop into place. This no longer depends on `:focus-visible`, which screen
+  readers do not set reliably; only a pointer press is ignored.
+- Where captions do not stack, the browser's own scroll to a focused link is
+  left alone, and links keep clear of the bar.
+- At 400% zoom the bar scrolls away with the page instead of covering a quarter
+  of the window.
+- Trail links are named with their stop's title, and lists keep their list role
+  in Safari.
+- A jump of more than two stops is a cut, not a glide through everything
+  between.
+
+Scroll-linked motion that only happens while the visitor scrolls, and is stills
+under reduced motion, was judged acceptable. Suggested and not done: a visible
+"reduce motion" switch for visitors who have not set it in their system.
+
+Checked in the browser at 375 by 812, 375 by 667, 320 by 256, 740 by 360 and
+1440 by 900: scrolling to and between stops, the trail, the map, an island tap,
+focus moving to a stop's heading, focus bringing a covered stop into place,
+captions growing and shrinking after load, the end of the page, and reduced
+motion. Not checked: a real touch device, where scroll momentum and the address
+bar behave differently from an emulated one; a screen reader; Lighthouse.
